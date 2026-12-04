@@ -1,23 +1,57 @@
-# MiniOS Simulator 
+<div align="center">
 
-[![C++ Standard](https://img.shields.io/badge/C%2B%2B-20-blue.svg?style=for-the-badge&logo=c%2B%2B)](https://en.cppreference.com/w/cpp/20)
-[![CMake Version](https://img.shields.io/badge/CMake-3.20%2B-064F8C.svg?style=for-the-badge&logo=cmake)](https://cmake.org/)
-[![Node.js](https://img.shields.io/badge/Node.js-18%2B-339933.svg?style=for-the-badge&logo=node.js)](https://nodejs.org/)
-[![React](https://img.shields.io/badge/React-18.3-61DAFB.svg?style=for-the-badge&logo=react)](https://react.dev/)
-[![Vite](https://img.shields.io/badge/Vite-5.4-646CFF.svg?style=for-the-badge&logo=vite)](https://vitejs.dev/)
-[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3.4-38B2AC.svg?style=for-the-badge&logo=tailwind-css)](https://tailwindcss.com/)
-[![Socket.io](https://img.shields.io/badge/Socket.io-4.8-010101.svg?style=for-the-badge&logo=socket.io)](https://socket.io/)
-[![License](https://img.shields.io/badge/License-ISC-green.svg?style=for-the-badge)](LICENSE)
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:0f172a,45:1e3a8a,100:06b6d4&height=230&section=header&text=MiniOS%20Simulator&fontSize=68&fontColor=ffffff&fontAlignY=36&desc=Visualize%20the%20Operating%20System%20in%20Real%20Time&descAlignY=58&descSize=20&animation=fadeIn" width="100%" alt="MiniOS Simulator"/>
 
-An interactive, full-stack operating system simulation environment. MiniOS couples a high-performance **C++20 kernel simulation engine** with a reactive **Node.js / Socket.io IPC bridge** and a glassmorphic **React desktop GUI**.
+<a href="https://github.com/OOP-Team-1/MiniOS-Simulator">
+  <img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=23&duration=3500&pause=800&color=61DAFB&center=true&vCenter=true&multiline=true&repeat=true&width=900&height=130&lines=C%2B%2B20+Kernel+Engine+%E2%9A%99%EF%B8%8F;React+18+Glassmorphic+Desktop+%F0%9F%AA%9F;Node.js+%2B+Socket.io+Real-Time+IPC+%F0%9F%94%8C;6+Schedulers+%E2%80%A2+64+Frames+%E2%80%A2+VFS+%F0%9F%93%81;Visualize+the+OS+in+Real+Time+%F0%9F%9A%80" alt="Typing SVG"/>
+</a>
 
-Designed for computer science students, educators, and systems enthusiasts, MiniOS visualizes core operating system principles in real time: CPU scheduling algorithms, contiguous memory allocation, paging and virtual memory translation, hierarchical virtual file systems with binary disk block allocation, dual-mode terminal emulation, and multi-user sandboxing.
+<br/>
+
+<a href="https://en.cppreference.com/w/cpp/20"><img src="https://img.shields.io/badge/C%2B%2B-20-00599C?style=for-the-badge&logo=cplusplus&logoColor=white" alt="C++20"/></a>
+<a href="https://cmake.org/"><img src="https://img.shields.io/badge/CMake-3.20%2B-064F8C?style=for-the-badge&logo=cmake&logoColor=white" alt="CMake"/></a>
+<a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-18%2B-339933?style=for-the-badge&logo=node.js&logoColor=white" alt="Node.js"/></a>
+<a href="https://react.dev/"><img src="https://img.shields.io/badge/React-18.3-61DAFB?style=for-the-badge&logo=react&logoColor=black" alt="React"/></a>
+<br/>
+<a href="https://vitejs.dev/"><img src="https://img.shields.io/badge/Vite-5.4-646CFF?style=for-the-badge&logo=vite&logoColor=white" alt="Vite"/></a>
+<a href="https://tailwindcss.com/"><img src="https://img.shields.io/badge/Tailwind_CSS-3.4-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white" alt="Tailwind CSS"/></a>
+<a href="https://socket.io/"><img src="https://img.shields.io/badge/Socket.io-4.8-010101?style=for-the-badge&logo=socket.io&logoColor=white" alt="Socket.io"/></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/License-ISC-22c55e?style=for-the-badge&logo=opensourceinitiative&logoColor=white" alt="License"/></a>
+<br/>
+<img src="https://img.shields.io/badge/Status-Active-06b6d4?style=for-the-badge&logo=statuspage&logoColor=white" alt="Status"/>
+<img src="https://img.shields.io/badge/PRs-Welcome-8b5cf6?style=for-the-badge&logo=git&logoColor=white" alt="PRs Welcome"/>
+<img src="https://img.shields.io/badge/Made_with-C%2B%2B_%2B_React-f43f5e?style=for-the-badge" alt="Made with C++ and React"/>
+<img src="https://komarev.com/ghpvc/?username=OOP-Team-1&label=Visitors&color=06b6d4&style=for-the-badge" alt="Visitors"/>
+
+<br/><br/>
+
+<a href="https://github.com/OOP-Team-1/MiniOS-Simulator">
+  <img src="https://skillicons.dev/icons?i=cpp,cmake,nodejs,react,vite,tailwind,js,git,github&theme=dark" alt="Tech Stack"/>
+</a>
+
+<br/><br/>
+
+> **MiniOS** is an interactive, full-stack operating system simulation environment. It couples a high-performance **C++20 kernel simulation engine** with a reactive **Node.js / Socket.io IPC bridge** and a glassmorphic **React desktop GUI**.
+
+</div>
+
+<br/>
+
+<marquee behavior="alternate" scrollamount="6">
+  <img src="https://img.shields.io/badge/CPU_Scheduling-FCFS_%7C_SJF_%7C_SRTF_%7C_Priority_%7C_RR_%7C_CFS-06b6d4?style=flat-square" alt="Schedulers"/>
+  <img src="https://img.shields.io/badge/Memory-First--Fit_%7C_Best--Fit_%7C_Worst--Fit-1e3a8a?style=flat-square" alt="Memory"/>
+  <img src="https://img.shields.io/badge/Paging-FIFO_%7C_LRU-38B2AC?style=flat-square" alt="Paging"/>
+  <img src="https://img.shields.io/badge/VFS-Inodes_%7C_512B_Blocks-61DAFB?style=flat-square" alt="VFS"/>
+  <img src="https://img.shields.io/badge/Terminal-UNIX_%2B_Kernel_Verbs-339933?style=flat-square" alt="Terminal"/>
+  <img src="https://img.shields.io/badge/Users-Sandboxed_%2B_PBKDF2-8b5cf6?style=flat-square" alt="Users"/>
+</marquee>
 
 ---
 
 ## 📑 Table of Contents
 
-- [Key Features](#-key-features)
+- [🚀 At a Glance](#-at-a-glance)
+- [✨ Key Features](#-key-features)
   - [1. Web Desktop Environment](#1-web-desktop-environment)
   - [2. CPU Scheduling Lab](#2-cpu-scheduling-lab)
   - [3. Memory Management & Paging](#3-memory-management--paging)
@@ -25,29 +59,47 @@ Designed for computer science students, educators, and systems enthusiasts, Mini
   - [5. Dual-Mode Terminal (MINIOS Shell)](#5-dual-mode-terminal-minios-shell)
   - [6. Multi-Document Text Editor](#6-multi-document-text-editor)
   - [7. Local-First Multi-User Security](#7-local-first-multi-user-security)
-- [System Architecture](#-system-architecture)
+- [🏗️ System Architecture](#-system-architecture)
+  - [Architecture at a Glance](#architecture-at-a-glance)
   - [Layered Architecture Overview](#layered-architecture-overview)
   - [System Component Flow](#system-component-flow)
   - [Virtual Memory Address Translation Flow](#virtual-memory-address-translation-flow)
-- [OS Subsystem Specifications](#-os-subsystem-specifications)
+- [⚙️ OS Subsystem Specifications](#-os-subsystem-specifications)
   - [CPU Scheduling Algorithms](#cpu-scheduling-algorithms)
   - [Memory Allocation & Page Replacement](#memory-allocation--page-replacement)
   - [File System & Block Device](#file-system--block-device)
   - [Terminal Command Reference](#terminal-command-reference)
-- [Project Directory Structure](#-project-directory-structure)
-- [Prerequisites](#-prerequisites)
-- [Installation & Quick Start](#-installation--quick-start)
+- [📁 Project Directory Structure](#-project-directory-structure)
+- [📋 Prerequisites](#-prerequisites)
+- [Installation & Quick Start](#installation--quick-start)
   - [1. Clone the Repository](#1-clone-the-repository)
   - [2. Build the C++ Simulation Engine](#2-build-the-c-simulation-engine)
   - [3. Launch the Backend Server](#3-launch-the-backend-server)
   - [4. Launch the Frontend Desktop Client](#4-launch-the-frontend-desktop-client)
-- [Testing & Automated Verification](#-testing--automated-verification)
-- [API & IPC Protocol Reference](#-api--ipc-protocol-reference)
+- [🧪 Testing & Automated Verification](#-testing--automated-verification)
+- [🔌 API & IPC Protocol Reference](#-api--ipc-protocol-reference)
   - [REST Endpoints](#rest-endpoints)
   - [WebSocket Events](#websocket-events)
   - [Engine Stdio Protocol Commands](#engine-stdio-protocol-commands)
-  - [VFS Serialization Specification (`MINIOS_VFS 1`)](#vfs-serialization-specification-minios_vfs-1)
-- [Configuration & Environment Variables](#-configuration--environment-variables)
+- [⚙️ Configuration & Environment Variables](#-configuration--environment-variables)
+- [⭐ Project Pulse](#-project-pulse)
+- [🤝 Contributing](#-contributing)
+- [📄 License](#-license)
+
+---
+
+## 🚀 At a Glance
+
+<div align="center">
+
+| 🧠 **6 Schedulers** | 🧮 **64 Frames** | 📦 **512-Byte Blocks** | 🖥️ **8 Desktop Apps** | 👥 **Multi-User** |
+|:---:|:---:|:---:|:---:|:---:|
+| FCFS • SJF • SRTF<br/>Priority • RR • CFS | 4 KB pages<br/>256 KB address space | 32 blocks<br/>contiguous allocation | glassmorphic<br/>window manager | isolated homes<br/>PBKDF2 auth |
+
+</div>
+
+> 💡 **Designed for computer science students, educators, and systems enthusiasts** — MiniOS visualizes core operating system principles in real time: CPU scheduling, contiguous memory allocation, paging and virtual memory translation, hierarchical virtual file systems with binary disk block allocation, dual-mode terminal emulation, and multi-user sandboxing.
+
 ---
 
 ## ✨ Key Features
@@ -109,6 +161,41 @@ MiniOS is engineered as an end-to-end, decoupled three-tier system:
 1. **Presentation Tier**: A reactive, glassmorphic desktop environment running in the browser (React 18, Vite, Tailwind CSS).
 2. **Gateway & IPC Tier**: An asynchronous Node.js backend managing WebSocket multiplexing, kernel command interception, simulation clocks, and atomic durability.
 3. **Kernel Engine Tier**: A compiled native C++20 core responsible for low-level process lifecycle management, CPU scheduling algorithms, contiguous memory partitioning, virtual memory paging, and binary disk block allocation.
+
+---
+
+### Architecture at a Glance
+
+```mermaid
+flowchart TB
+    subgraph PRES["🖥️ Presentation Tier — React 18 + Vite + Tailwind"]
+        A["Desktop Window Manager<br/>drag · resize · z-index"] --> B["8 Built-in Apps"]
+        A --> C["PBKDF2 WebCrypto Auth"]
+        C --> D["IndexedDB Offline Mirror"]
+    end
+
+    subgraph GATE["🔌 Gateway & IPC Tier — Node.js + Socket.io"]
+        E["Socket.io Event Hub :5000"] --> F["Kernel Shell Bridge"]
+        E --> G["Incremental JSON Stream Parser"]
+        F --> H["Atomic Persistence Store"]
+        H --> I["data/vfs/user.json"]
+    end
+
+    subgraph KERN["⚙️ Kernel Engine Tier — C++20 Native"]
+        J["IPC Command Dispatcher"] --> K1["Process Manager"]
+        J --> K2["CPU Schedulers<br/>FCFS · SJF · SRTF · Priority · RR · CFS"]
+        J --> K3["Memory & Paging<br/>First/Best/Worst-Fit · FIFO/LRU"]
+        J --> K4["Virtual File System<br/>inodes · contiguous blocks"]
+    end
+
+    subgraph STORE["💾 Storage Tier"]
+        L[("disk.img<br/>512-byte sectors")]
+    end
+
+    PRES -- "WebSocket / REST" --> GATE
+    GATE -- "Base64 line-based stdio" --> KERN
+    KERN -- "Block I/O" --> STORE
+```
 
 ---
 
@@ -463,11 +550,13 @@ MiniOS-Simulator/
 
 Ensure your system meets the following software requirements:
 
-- **C++ Compiler**: GCC 11+, Clang 13+, or MSVC 2019+ with full **C++20** support.
-- **Build System**: [CMake 3.20](https://cmake.org/download/) or higher.
-- **Node.js**: [Node.js 18.0.0](https://nodejs.org/) LTS or higher.
-- **Package Manager**: `npm` 9+ (bundled with Node.js).
-- **Operating System**: Windows 10/11, macOS 11+, or Linux (Ubuntu 20.04+, Debian 11+, Fedora 36+).
+| Requirement | Minimum Version | Notes |
+| :--- | :--- | :--- |
+| **C++ Compiler** | GCC 11+ / Clang 13+ / MSVC 2019+ | Full **C++20** support required |
+| **Build System** | [CMake 3.20](https://cmake.org/download/) | Or higher |
+| **Runtime** | [Node.js 18.0.0](https://nodejs.org/) LTS | Or higher |
+| **Package Manager** | `npm` 9+ | Bundled with Node.js |
+| **Operating System** | Windows 10/11, macOS 11+, or Linux | Ubuntu 20.04+, Debian 11+, Fedora 36+ |
 
 ---
 
@@ -496,7 +585,7 @@ cmake -B build
 cmake --build build --config Release
 cd ..
 ```
-*Note: The backend will automatically attempt to compile the engine if the executable is not found during `npm start`.*
+> **Note:** The backend will automatically attempt to compile the engine if the executable is not found during `npm start`.
 
 ### 3. Launch the Backend Server
 
@@ -530,9 +619,9 @@ Create a new user account (e.g., `admin`) and password, and you are ready to exp
 
 ---
 
-## Testing & Automated Verification
+## 🧪 Testing & Automated Verification
 
-MiniOS includes a comprehensive end-to-end verification harness located at [`verify-backend.mjs`](frontend/scripts/verify-backend.mjs). It boots an isolated backend and native engine, drives socket transactions, and tests 10 critical phases:
+MiniOS includes a comprehensive end-to-end verification harness located at [`verify-backend.mjs`](frontend/scripts/verify-backend.mjs). It boots an isolated backend and native engine, drives socket transactions, and tests 11 critical phases:
 
 ```bash
 npm run verify:backend --prefix frontend
@@ -644,3 +733,82 @@ EXIT                                   # Gracefully terminate engine
 | `MINIOS_DATA_DIR` | Path | `backend/data` | Optional override for the root directory of VFS and disk storage |
 
 ---
+
+## ⭐ Project Pulse
+
+<div align="center">
+
+<a href="https://github.com/OOP-Team-1/MiniOS-Simulator/stargazers">
+  <img src="https://img.shields.io/github/stars/OOP-Team-1/MiniOS-Simulator?style=for-the-badge&logo=github&color=06b6d4&labelColor=0f172a" alt="Stars"/>
+</a>
+<a href="https://github.com/OOP-Team-1/MiniOS-Simulator/network/members">
+  <img src="https://img.shields.io/github/forks/OOP-Team-1/MiniOS-Simulator?style=for-the-badge&logo=github&color=1e3a8a&labelColor=0f172a" alt="Forks"/>
+</a>
+<a href="https://github.com/OOP-Team-1/MiniOS-Simulator/commits">
+  <img src="https://img.shields.io/github/last-commit/OOP-Team-1/MiniOS-Simulator?style=for-the-badge&logo=git&color=38B2AC&labelColor=0f172a" alt="Last Commit"/>
+</a>
+<a href="https://github.com/OOP-Team-1/MiniOS-Simulator/issues">
+  <img src="https://img.shields.io/github/issues/OOP-Team-1/MiniOS-Simulator?style=for-the-badge&logo=githubactions&color=8b5cf6&labelColor=0f172a" alt="Issues"/>
+</a>
+
+<br/><br/>
+
+<a href="https://github.com/OOP-Team-1/MiniOS-Simulator">
+  <img src="https://github-readme-stats.vercel.app/api/pin/?username=OOP-Team-1&repo=MiniOS-Simulator&theme=react&hide_border=true&bg_color=0D1117&title_color=61DAFB&text_color=c9d1d9&icon_color=06b6d4" alt="MiniOS Repository Card"/>
+</a>
+
+<br/><br/>
+
+<a href="https://star-history.com/#OOP-Team-1/MiniOS-Simulator&Date">
+  <img src="https://api.star-history.com/svg?repos=OOP-Team-1/MiniOS-Simulator&type=Date&theme=dark" width="85%" alt="Star History Chart"/>
+</a>
+
+<br/><br/>
+
+<a href="https://github.com/OOP-Team-1">
+  <img src="https://github-profile-trophy.vercel.app/?username=OOP-Team-1&theme=algolia&no-frame=true&no-bg=true&column=4&margin-w=12&margin-h=12" width="90%" alt="GitHub Trophies"/>
+</a>
+
+<br/><br/>
+
+<a href="https://github.com/OOP-Team-1/MiniOS-Simulator/graphs/commit-activity">
+  <img src="https://github-readme-activity-graph.vercel.app/graph?username=OOP-Team-1&theme=react-dark&hide_border=true&area=true&custom_title=MiniOS%20Activity" width="95%" alt="Activity Graph"/>
+</a>
+
+</div>
+
+> 🌟 **Enjoying MiniOS?** Drop a star — it keeps the kernel warm and the schedulers fair.
+
+---
+
+## 🤝 Contributing
+
+Contributions, issues, and feature requests are welcome!
+
+1. **Fork** the repository.
+2. **Create** a feature branch: `git checkout -b feature/amazing-feature`.
+3. **Commit** your changes: `git commit -m "feat: add amazing feature"`.
+4. **Push** to the branch: `git push origin feature/amazing-feature`.
+5. **Open** a Pull Request.
+
+Please keep changes consistent with the existing C++20 / React architecture and run the verification suite before submitting.
+
+---
+
+## 📄 License
+
+Distributed under the **ISC License**. See [`LICENSE`](LICENSE) for more information.
+
+---
+
+<div align="center">
+
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:06b6d4,55:1e3a8a,100:0f172a&height=150&section=footer&text=Built%20with%20%E2%9D%A4%EF%B8%8F%20for%20Systems%20Education&fontSize=22&fontColor=ffffff&fontAlignY=70&animation=twinkling" width="100%" alt="Footer"/>
+
+<a href="https://github.com/OOP-Team-1/MiniOS-Simulator">
+  <img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=18&pause=1000&color=61DAFB&center=true&vCenter=true&width=600&lines=Star+the+repo+%E2%AD%90;Fork+it+%F0%9F%8D%B4;Build+something+insane+%F0%9F%9A%80" alt="Footer Typing SVG"/>
+</a>
+
+<sub>MiniOS Simulator — where operating system theory meets pixels.</sub>
+
+</div>
