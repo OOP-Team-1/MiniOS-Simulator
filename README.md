@@ -239,138 +239,203 @@ flowchart TB
 
 ### System Component Flow
 
-```text
-┌───────────────────────────────────────────────────────────────────────────────────┐
-│                           1. PRESENTATION TIER (Browser)                          │
-│                                                                                   │
-│   ┌──────────────────────────┐                  ┌──────────────────────────────┐  │
-│   │ Desktop Window Manager   │ ───────────────► │ 8 Built-in Operating Apps    │  │
-│   │ (Z-Index, Drag, Resize)  │                  │ (Terminal, Files, Sched...)  │  │
-│   └────────────┬─────────────┘                  └──────────────┬───────────────┘  │
-│                │                                               │                  │
-│                ▼                                               ▼                  │
-│   ┌──────────────────────────┐                  ┌──────────────────────────────┐  │
-│   │ PBKDF2 Password Hashing  │ ───────────────► │ IndexedDB Offline Mirror     │  │
-│   │ (210,000 Iterations)     │                  │ (Cached Accounts & VFS Trees)│  │
-│   └──────────────────────────┘                  └──────────────────────────────┘  │
-└────────────────────────────────────────┬──────────────────────────────────────────┘
-                                         │  HTTP REST (/api/*) & WebSockets
-                                         ▼
-┌───────────────────────────────────────────────────────────────────────────────────┐
-│                        2. GATEWAY & IPC TIER (Node.js Express)                    │
-│                                                                                   │
-│   ┌──────────────────────────┐                  ┌──────────────────────────────┐  │
-│   │ Socket.io Event Gateway  │ ───────────────► │ Kernel Shell Bridge          │  │
-│   │ (Connection Hub :5000)   │                  │ (ps, top, spawn, kill, mem)  │  │
-│   └────────────┬─────────────┘                  └──────────────┬───────────────┘  │
-│                │                                               │                  │
-│                ▼                                               ▼                  │
-│   ┌──────────────────────────┐                  ┌──────────────────────────────┐  │
-│   │ JSON Stream Parser       │                  │ Child Process Supervisor     │  │
-│   │ (Buffer & Boundary Guard)│ ◄─────────────── │ (Auto-restart, Stdio piping) │  │
-│   └──────────────────────────┘                  └──────────────┬───────────────┘  │
-│                                                                │                  │
-│                                                                ▼                  │
-│                                                 ┌──────────────────────────────┐  │
-│                                                 │ Server Persistence Store     │  │
-│                                                 │ (Atomic JSON: data/vfs/)     │  │
-│                                                 └──────────────────────────────┘  │
-└────────────────────────────────────────┬──────────────────────────────────────────┘
-                                         │  Standard Input/Output (Base64 Encodings)
-                                         ▼
-┌───────────────────────────────────────────────────────────────────────────────────┐
-│                         3. NATIVE ENGINE TIER (C++20 Core)                        │
-│                                                                                   │
-│   ┌───────────────────────────────────────────────────────────────────────────┐   │
-│   │               IPC Command Dispatcher & Shell Loop (main.cpp)              │   │
-│   └──────┬───────────────┬───────────────────┬───────────────────┬────────────┘   │
-│          │               │                   │                   │                │
-│          ▼               ▼                   ▼                   ▼                │
-│   ┌─────────────┐ ┌─────────────┐     ┌─────────────┐     ┌─────────────┐         │
-│   │ CPU Core &  │ │ Memory Mgr  │     │ Virtual     │     │ Virtual     │         │
-│   │ Schedulers  │ │ (First/Best/│     │ Paging Mgr  │     │ File System │         │
-│   │(FCFS, CFS..)│ │ Worst-Fit)  │     │ (FIFO, LRU) │     │ (Inodes/Dir)│         │
-│   └─────────────┘ └─────────────┘     └─────────────┘     └──────┬──────┘         │
-└──────────────────────────────────────────────────────────────────┼────────────────┘
-                                                                   │ 512-Byte Sectors
-                                                                   ▼
-┌───────────────────────────────────────────────────────────────────────────────────┐
-│                         4. PERSISTENT BLOCK DEVICE TIER                           │
-│                                                                                   │
-│   ┌───────────────────────────────────────────────────────────────────────────┐   │
-│   │  Binary Disk Image (backend/data/disk.img)                                │   │
-│   │  [Sector 0: Root] [Sector 1..N: Contiguous File Data Blocks]              │   │
-│   └───────────────────────────────────────────────────────────────────────────┘   │
-└───────────────────────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+    subgraph P["1 · Presentation Tier — Browser"]
+        WM["Desktop Window Manager<br/>Z-Index · Drag · Resize"] --> APPS["8 Built-in Apps<br/>Terminal · Files · Scheduler · ..."]
+        AUTH["PBKDF2 Password Hashing<br/>210,000 Iterations"] --> IDB["IndexedDB Offline Mirror<br/>Cached Accounts & VFS Trees"]
+    end
+
+    subgraph G["2 · Gateway & IPC Tier — Node.js Express"]
+        SOCK["Socket.io Event Gateway<br/>Connection Hub :5000"] --> BRIDGE["Kernel Shell Bridge<br/>ps · top · spawn · kill · mem"]
+        PARSER["JSON Stream Parser<br/>Buffer & Boundary Guard"] <--> SUP["Child Process Supervisor<br/>Auto-restart · Stdio Piping"]
+        SUP --> STORE["Server Persistence Store<br/>Atomic JSON: data/vfs/"]
+    end
+
+    subgraph E["3 · Native Engine Tier — C++20 Core"]
+        DISP["IPC Command Dispatcher<br/>main.cpp"] --> CPU["CPU Core & Schedulers<br/>FCFS · SJF · SRTF · Priority · RR · CFS"]
+        DISP --> MEM["Memory Manager<br/>First/Best/Worst-Fit"]
+        DISP --> PAGING["Paging Manager<br/>FIFO · LRU"]
+        DISP --> VFS["Virtual File System<br/>Inodes & Directories"]
+    end
+
+    subgraph D["4 · Persistent Block Device Tier"]
+        DISK[("Binary Disk Image<br/>backend/data/disk.img<br/>Sector 0: Root · Sector 1..N: File Data")]
+    end
+
+    P -- "HTTP REST / WebSockets" --> G
+    G -- "Base64 Stdio" --> E
+    VFS -- "512-Byte Sectors" --> D
 ```
+
+<details>
+<summary><strong>View the original ASCII diagram</strong></summary>
+
+```text
++-----------------------------------------------------------------------------------+
+|                           1. PRESENTATION TIER (Browser)                          |
+|                                                                                   |
+|   +--------------------------+                  +------------------------------+  |
+|   | Desktop Window Manager   | ---------------> | 8 Built-in Operating Apps    |  |
+|   | (Z-Index, Drag, Resize)  |                  | (Terminal, Files, Sched...)  |  |
+|   +------------+-------------+                  +--------------+---------------+  |
+|                |                                               |                  |
+|                v                                               v                  |
+|   +--------------------------+                  +------------------------------+  |
+|   | PBKDF2 Password Hashing  | ---------------> | IndexedDB Offline Mirror     |  |
+|   | (210,000 Iterations)     |                  | (Cached Accounts & VFS Trees)|  |
+|   +--------------------------+                  +------------------------------+  |
++----------------------------------------+------------------------------------------+
+                                         |  HTTP REST (/api/*) & WebSockets
+                                         v
++-----------------------------------------------------------------------------------+
+|                        2. GATEWAY & IPC TIER (Node.js Express)                    |
+|                                                                                   |
+|   +--------------------------+                  +------------------------------+  |
+|   | Socket.io Event Gateway  | ---------------> | Kernel Shell Bridge          |  |
+|   | (Connection Hub :5000)   |                  | (ps, top, spawn, kill, mem)  |  |
+|   +------------+-------------+                  +--------------+---------------+  |
+|                |                                               |                  |
+|                v                                               v                  |
+|   +--------------------------+                  +------------------------------+  |
+|   | JSON Stream Parser       |                  | Child Process Supervisor     |  |
+|   | (Buffer & Boundary Guard)| <--------------- | (Auto-restart, Stdio piping) |  |
+|   +--------------------------+                  +--------------+---------------+  |
+|                                                                |                  |
+|                                                                v                  |
+|                                                 +------------------------------+  |
+|                                                 | Server Persistence Store     |  |
+|                                                 | (Atomic JSON: data/vfs/)     |  |
+|                                                 +------------------------------+  |
++----------------------------------------+------------------------------------------+
+                                         |  Standard Input/Output (Base64 Encodings)
+                                         v
++-----------------------------------------------------------------------------------+
+|                         3. NATIVE ENGINE TIER (C++20 Core)                        |
+|                                                                                   |
+|   +---------------------------------------------------------------------------+   |
+|   |               IPC Command Dispatcher & Shell Loop (main.cpp)              |   |
+|   +------+---------------+-------------------+-------------------+------------+   |
+|          |               |                   |                   |                |
+|          v               v                   v                   v                |
+|   +-------------+ +-------------+     +-------------+     +-------------+         |
+|   | CPU Core &  | | Memory Mgr  |     | Virtual     |     | Virtual     |         |
+|   | Schedulers  | | (First/Best/|     | Paging Mgr  |     | File System |         |
+|   |(FCFS, CFS..)| | Worst-Fit)  |     | (FIFO, LRU) |     | (Inodes/Dir)|         |
+|   +-------------+ +-------------+     +-------------+     +------+------+         |
++------------------------------------------------------------------+----------------+
+                                                                   | 512-Byte Sectors
+                                                                   v
++-----------------------------------------------------------------------------------+
+|                         4. PERSISTENT BLOCK DEVICE TIER                           |
+|                                                                                   |
+|   +---------------------------------------------------------------------------+   |
+|   |  Binary Disk Image (backend/data/disk.img)                                |   |
+|   |  [Sector 0: Root] [Sector 1..N: Contiguous File Data Blocks]              |   |
+|   +---------------------------------------------------------------------------+   |
++-----------------------------------------------------------------------------------+
+```
+
+</details>
 
 ---
 
 ### Virtual Memory Address Translation Flow
 
-```text
-                     ┌────────────────────────────────┐
-                     │   Incoming Logical Address     │
-                     │         (e.g., 0x002A)         │
-                     └───────────────┬────────────────┘
-                                     │
-                                     ▼
-                     ┌────────────────────────────────┐
-                     │     Virtual Address Split      │
-                     │       (Page Size: 4 KB)        │
-                     └───────┬────────────────┬───────┘
-                             │                │
-                Page Number  │                │  Byte Offset
-                             ▼                │
-                     ┌────────────────┐       │
-                     │   Page Table   │       │
-                     │     Lookup     │       │
-                     └───────┬────────┘       │
-                             │                │
-                             ▼                │
-                   /───────────────────\      │
-                  <   Is Page Valid?    >     │
-                   \───────────────────/      │
-                    /                 \       │
-            YES    /                   \  NO  │
-       (Page Hit) /                     \ (Page Fault)
-                 ▼                       ▼
-      ┌────────────────────┐   ┌─────────────────────────────┐
-      │ Fetch Frame Number │   │ Trigger Page Fault Handler  │
-      │ from Page Table    │   └──────────────┬──────────────┘
-      └──────────┬─────────┘                  │
-                 │                            ▼
-                 │                  /───────────────────\
-                 │                 < Free Frame in RAM?  >
-                 │                  \───────────────────/
-                 │                   /                 \
-                 │           YES    /                   \  NO
-                 │                 ▼                     ▼
-                 │      ┌─────────────────────┐ ┌─────────────────────┐
-                 │      │ Assign Free Frame   │ │ Evict Victim Frame  │
-                 │      │ to Process Page     │ │ (FIFO / LRU Policy) │
-                 │      └──────────┬──────────┘ └──────────┬──────────┘
-                 │                 │                       │
-                 │                 ▼                       ▼
-                 │      ┌─────────────────────────────────────┐
-                 │      │ Update Page Table (Valid = true)    │
-                 │      │ Set Timestamp & Map Physical Frame  │
-                 │      └──────────────────┬──────────────────┘
-                 │                         │
-                 └───────────────┬─────────┘
-                                 │ Frame Number
-                                 ▼
-                     ┌────────────────────────────────┐
-                     │   Physical Address Assembler   │
-                     │  (Frame × PageSize) + Offset   │
-                     └───────────────┬────────────────┘
-                                     │
-                                     ▼
-                     ┌────────────────────────────────┐
-                     │  Resolved Physical RAM Address │
-                     │   & Dashboard Telemetry Emit   │
-                     └────────────────────────────────┘
+```mermaid
+flowchart TB
+    A["Incoming Logical Address<br/>e.g. 0x002A"] --> B["Virtual Address Split<br/>Page Size: 4 KB"]
+    B -- "Page Number" --> C["Page Table Lookup"]
+    B -- "Byte Offset" --> OFF["Byte Offset"]
+    C --> D{"Is Page Valid?"}
+    D -- "YES · Page Hit" --> E["Fetch Frame Number<br/>from Page Table"]
+    D -- "NO · Page Fault" --> F["Trigger Page Fault Handler"]
+    F --> G{"Free Frame in RAM?"}
+    G -- "YES" --> H["Assign Free Frame<br/>to Process Page"]
+    G -- "NO" --> I["Evict Victim Frame<br/>FIFO / LRU Policy"]
+    H --> J["Update Page Table<br/>Valid = true · Set Timestamp & Frame"]
+    I --> J
+    E --> K["Physical Address Assembler<br/>Frame x PageSize + Offset"]
+    J --> K
+    OFF --> K
+    K --> L["Resolved Physical RAM Address<br/>& Dashboard Telemetry Emit"]
+
+    classDef hit fill:#052e16,stroke:#22c55e,color:#dcfce7;
+    classDef fault fill:#450a0a,stroke:#ef4444,color:#fee2e2;
+    classDef step fill:#0f172a,stroke:#06b6d4,color:#e0f2fe;
+    class E,H,J hit;
+    class D,F,G,I fault;
+    class A,B,C,K,L step;
 ```
+
+<details>
+<summary><strong>View the original ASCII diagram</strong></summary>
+
+```text
+                     +--------------------------------+
+                     |   Incoming Logical Address     |
+                     |         (e.g., 0x002A)         |
+                     +---------------+----------------+
+                                     |
+                                     v
+                     +--------------------------------+
+                     |     Virtual Address Split      |
+                     |       (Page Size: 4 KB)        |
+                     +-------+----------------+-------+
+                             |                |
+                Page Number  |                |  Byte Offset
+                             v                |
+                     +----------------+       |
+                     |   Page Table   |       |
+                     |     Lookup     |       |
+                     +-------+--------+       |
+                             |                |
+                             v                |
+                   /-------------------\      |
+                  <   Is Page Valid?    >     |
+                   \-------------------/      |
+                    /                 \       |
+            YES    /                   \  NO  |
+       (Page Hit) /                     \ (Page Fault)
+                 v                       v
+      +--------------------+   +-----------------------------+
+      | Fetch Frame Number |   | Trigger Page Fault Handler  |
+      | from Page Table    |   +--------------+--------------+
+      +----------+---------+                  |
+                 |                            v
+                 |                  /-------------------\
+                 |                 < Free Frame in RAM?  >
+                 |                  \-------------------/
+                 |                   /                 \
+                 |           YES    /                   \  NO
+                 |                 v                     v
+                 |      +---------------------+ +---------------------+
+                 |      | Assign Free Frame   | | Evict Victim Frame  |
+                 |      | to Process Page     | | (FIFO / LRU Policy) |
+                 |      +----------+----------+ +----------+----------+
+                 |                 |                       |
+                 |                 v                       v
+                 |      +-------------------------------------+
+                 |      | Update Page Table (Valid = true)    |
+                 |      | Set Timestamp & Map Physical Frame  |
+                 |      +------------------+------------------+
+                 |                         |
+                 +---------------+---------+
+                                 | Frame Number
+                                 v
+                     +--------------------------------+
+                     |   Physical Address Assembler   |
+                     |  (Frame x PageSize) + Offset   |
+                     +---------------+----------------+
+                                     |
+                                     v
+                     +--------------------------------+
+                     |  Resolved Physical RAM Address |
+                     |   & Dashboard Telemetry Emit   |
+                     +--------------------------------+
+```
+
+</details>
 
 ---
 
@@ -754,25 +819,18 @@ EXIT                                   # Gracefully terminate engine
 <br/><br/>
 
 <a href="https://github.com/OOP-Team-1/MiniOS-Simulator">
-  <img src="https://github-readme-stats.vercel.app/api/pin/?username=OOP-Team-1&repo=MiniOS-Simulator&theme=react&hide_border=true&bg_color=0D1117&title_color=61DAFB&text_color=c9d1d9&icon_color=06b6d4" alt="MiniOS Repository Card"/>
+  <img src="https://github-profile-summary-cards.vercel.app/api/cards/profile-details?username=OOP-Team-1&theme=github_dark" width="95%" alt="MiniOS Repository Profile"/>
 </a>
+
+<br/><br/>
+
+<img src="https://github-profile-summary-cards.vercel.app/api/cards/stats?username=OOP-Team-1&theme=github_dark" width="45%" alt="GitHub Stats"/>
+<img src="https://github-profile-summary-cards.vercel.app/api/cards/repos-per-language?username=OOP-Team-1&theme=github_dark" width="45%" alt="Top Languages"/>
 
 <br/><br/>
 
 <a href="https://star-history.com/#OOP-Team-1/MiniOS-Simulator&Date">
-  <img src="https://api.star-history.com/svg?repos=OOP-Team-1/MiniOS-Simulator&type=Date&theme=dark" width="85%" alt="Star History Chart"/>
-</a>
-
-<br/><br/>
-
-<a href="https://github.com/OOP-Team-1">
-  <img src="https://github-profile-trophy.vercel.app/?username=OOP-Team-1&theme=algolia&no-frame=true&no-bg=true&column=4&margin-w=12&margin-h=12" width="90%" alt="GitHub Trophies"/>
-</a>
-
-<br/><br/>
-
-<a href="https://github.com/OOP-Team-1/MiniOS-Simulator/graphs/commit-activity">
-  <img src="https://github-readme-activity-graph.vercel.app/graph?username=OOP-Team-1&theme=react-dark&hide_border=true&area=true&custom_title=MiniOS%20Activity" width="95%" alt="Activity Graph"/>
+  <img src="https://api.star-history.com/svg?repos=OOP-Team-1/MiniOS-Simulator&type=Date&theme=dark" width="90%" alt="Star History Chart"/>
 </a>
 
 </div>
