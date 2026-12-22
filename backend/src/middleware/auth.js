@@ -47,7 +47,7 @@ async function resolveUserFromAccessToken(token) {
 }
 
 export async function verifyJWT(req, res, next) {
-    const token = req.cookies?.accessToken || extractBearerToken(req.headers?.authorization);
+    const token = extractBearerToken(req.headers?.authorization) || req.cookies?.accessToken;
     if (!token) {
         return res.status(401).json({ error: 'Authentication required', code: 'TOKEN_MISSING' });
     }
@@ -68,9 +68,10 @@ export async function verifySocketJWT(socket, next) {
     const authToken = typeof socket.handshake.auth?.token === 'string'
         ? socket.handshake.auth.token.trim()
         : null;
-    const token = cookies.accessToken || authToken;
+    const token = authToken || cookies.accessToken;
 
     if (!token) {
+        console.warn(`[Socket.io auth] Rejected ${socket.id}: TOKEN_MISSING`);
         const err = new Error('TOKEN_MISSING');
         err.data = { code: 'TOKEN_MISSING' };
         return next(err);
@@ -80,6 +81,7 @@ export async function verifySocketJWT(socket, next) {
         socket.user = await resolveUserFromAccessToken(token);
         return next();
     } catch (err) {
+        console.warn(`[Socket.io auth] Rejected ${socket.id}: ${err?.name || 'Error'} - ${err?.message}`);
         if (err?.name === 'TokenExpiredError') {
             const sockErr = new Error('TOKEN_EXPIRED');
             sockErr.data = { code: 'TOKEN_EXPIRED' };

@@ -27,6 +27,7 @@ socket.on('connect', () => {
 
 socket.on('connect_error', async (err) => {
     const code = err?.data?.code || err?.message;
+    console.warn('[Socket] Auth/connect error:', code);
     if (code === 'TOKEN_EXPIRED' && !refreshedAfterConnectError) {
         refreshedAfterConnectError = true;
         const refreshed = await refreshSession();
