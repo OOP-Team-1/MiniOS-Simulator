@@ -305,6 +305,7 @@ router.post('/logout', async (req, res) => {
 router.get('/me', verifyJWT, (req, res) => {
     return res.status(200).json({
         user: req.user.toJSON(),
+        accessToken: req.user.signAccessToken(),
         gridFsEnabled: true,
         storageReady: isGridFsReady()
     });

@@ -43,6 +43,10 @@ socket.on('connect_error', async (err) => {
 
 export function connectSocket() {
     refreshedAfterConnectError = false;
+    const token = getAccessToken();
+    if (!token) {
+        console.warn('[Socket] Connecting without in-memory accessToken (relying on cookie only).');
+    }
     if (!socket.connected) {
         socket.connect();
     }

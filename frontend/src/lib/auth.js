@@ -140,5 +140,9 @@ export async function getCurrentUser() {
         return null;
     }
     if (!res.ok) return null;
-    return res.json().catch(() => null);
+    const data = await res.json().catch(() => null);
+    if (data?.accessToken) {
+        setAccessToken(data.accessToken);
+    }
+    return data;
 }
