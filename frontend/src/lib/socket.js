@@ -1,11 +1,17 @@
 import { io } from 'socket.io-client';
-import { BACKEND_URL, refreshSession } from './auth';
+import { BACKEND_URL, getAccessToken, refreshSession } from './auth';
 
-// Single shared socket.io connection for the whole app. Connects only after
-// authentication and sends httpOnly session cookies via `withCredentials`.
+// Single shared socket.io connection for the whole app. Sends both httpOnly
+// session cookies (`withCredentials`) and the in-memory access token so
+// cross-site deployments (Vercel -> Render) work even when third-party cookies
+// are blocked by the browser.
 export const socket = io(BACKEND_URL, {
     autoConnect: false,
-    withCredentials: true
+    withCredentials: true,
+    auth: (cb) => {
+        const token = getAccessToken();
+        cb(token ? { token } : {});
+    }
 });
 
 let refreshedAfterConnectError = false;

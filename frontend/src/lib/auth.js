@@ -1,13 +1,29 @@
 export const BACKEND_URL = (import.meta.env?.VITE_BACKEND_URL || 'http://localhost:5000').replace(/\/$/, '');
 
+// Short-lived access token kept strictly in JS memory (never localStorage) as a
+// fallback for browsers that block cross-site httpOnly cookies (e.g. Vercel -> Render).
+let inMemoryAccessToken = null;
 let refreshPromise = null;
 let authFailureHandler = null;
+
+export function getAccessToken() {
+    return inMemoryAccessToken;
+}
+
+export function setAccessToken(token) {
+    inMemoryAccessToken = typeof token === 'string' && token ? token : null;
+}
+
+export function clearAccessToken() {
+    inMemoryAccessToken = null;
+}
 
 export function setAuthFailureHandler(handler) {
     authFailureHandler = typeof handler === 'function' ? handler : null;
 }
 
 function notifyAuthFailure() {
+    clearAccessToken();
     authFailureHandler?.();
 }
 
@@ -25,6 +41,9 @@ export function refreshSession() {
                 return null;
             }
             const data = await res.json().catch(() => null);
+            if (data?.accessToken) {
+                setAccessToken(data.accessToken);
+            }
             return data?.user ? data : null;
         })
         .catch(() => null)
@@ -40,6 +59,9 @@ export async function apiFetch(path, options = {}, { retryOnExpired = true } = {
     const headers = { ...(options.headers || {}) };
     if (options.body && !headers['Content-Type']) {
         headers['Content-Type'] = 'application/json';
+    }
+    if (inMemoryAccessToken && !headers.Authorization) {
+        headers.Authorization = `Bearer ${inMemoryAccessToken}`;
     }
 
     const res = await fetch(url, {
@@ -82,7 +104,9 @@ export async function registerUser({ username, email, password }) {
         method: 'POST',
         body: JSON.stringify({ username, email, password })
     }, { retryOnExpired: false });
-    return parseJsonOrThrow(res, 'Registration failed.');
+    const data = await parseJsonOrThrow(res, 'Registration failed.');
+    setAccessToken(data.accessToken);
+    return data;
 }
 
 export async function loginUser({ identifier, password }) {
@@ -90,7 +114,9 @@ export async function loginUser({ identifier, password }) {
         method: 'POST',
         body: JSON.stringify({ identifier, password })
     }, { retryOnExpired: false });
-    return parseJsonOrThrow(res, 'Invalid credentials.');
+    const data = await parseJsonOrThrow(res, 'Invalid credentials.');
+    setAccessToken(data.accessToken);
+    return data;
 }
 
 export async function logoutUser() {
@@ -98,6 +124,8 @@ export async function logoutUser() {
         await apiFetch('/api/logout', { method: 'POST' }, { retryOnExpired: false });
     } catch {
         // Always clear client session even if network fails.
+    } finally {
+        clearAccessToken();
     }
 }
 

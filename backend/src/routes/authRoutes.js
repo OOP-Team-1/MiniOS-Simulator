@@ -122,7 +122,7 @@ router.post('/register', async (req, res) => {
         await user.save();
 
         setAuthCookies(res, accessToken, refreshToken);
-        return res.status(201).json({ user: user.toJSON(), gridFsEnabled: true, storageReady: isGridFsReady() });
+        return res.status(201).json({ user: user.toJSON(), accessToken, gridFsEnabled: true, storageReady: isGridFsReady() });
     } catch (err) {
         if (err?.code === 11000) {
             return res.status(409).json({ error: 'An account with that username or email already exists.' });
@@ -171,7 +171,7 @@ router.post('/login', async (req, res) => {
         await user.save();
 
         setAuthCookies(res, accessToken, refreshToken);
-        return res.status(200).json({ user: user.toJSON(), gridFsEnabled: true, storageReady: isGridFsReady() });
+        return res.status(200).json({ user: user.toJSON(), accessToken, gridFsEnabled: true, storageReady: isGridFsReady() });
     } catch (err) {
         console.error('[Auth] Login error:', err.message);
         return res.status(500).json({ error: 'Login failed.' });
@@ -236,7 +236,7 @@ router.post('/refresh', async (req, res) => {
 
         const accessToken = updatedUser.signAccessToken();
         setAuthCookies(res, accessToken, newRefreshToken);
-        return res.status(200).json({ user: updatedUser.toJSON(), gridFsEnabled: true, storageReady: isGridFsReady() });
+        return res.status(200).json({ user: updatedUser.toJSON(), accessToken, gridFsEnabled: true, storageReady: isGridFsReady() });
     } catch (err) {
         console.error('[Auth] Refresh error:', err.message);
         clearAuthCookies(res);

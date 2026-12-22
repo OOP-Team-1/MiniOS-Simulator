@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { socket, connectSocket, disconnectSocket, setSocketAuthFailureHandler } from './lib/socket';
 import { normalizeUser } from './lib/user';
-import { getCurrentUser, logoutUser, setAuthFailureHandler } from './lib/auth';
+import { clearAccessToken, getCurrentUser, logoutUser, setAuthFailureHandler } from './lib/auth';
 import { clearStorageNamespace, setStorageNamespace } from './lib/idb';
 import AuthScreen from './components/AuthScreen';
 import TextEditor from './components/TextEditor';
@@ -1111,6 +1111,7 @@ export default function App() {
     pendingHomeRef.current = null;
     deletedPidsRef.current.clear();
     lastEventSeqRef.current = 0;
+    clearAccessToken();
     clearStorageNamespace();
     disconnectSocket();
     setSession(null);
