@@ -4,7 +4,8 @@ import {
     sendCommand,
     loadUser,
     getActiveUser,
-    markDiskDirty
+    markDiskDirty,
+    requestFsExport
 } from '../engine/processManager.js';
 import { startAutoStep, stopAutoStep } from './simulationClock.js';
 import { handleKernelCommand, isKernelCommand } from '../engine/shellBridge.js';
@@ -108,12 +109,12 @@ export function registerSocketEvents(io) {
         socket.on('cmd:compact', () => sendCommand(userId, 'COMPACT'));
         socket.on('cmd:disk_compact', () => {
             sendCommand(userId, 'DISK_COMPACT');
-            markDiskDirty(userId);
+            requestFsExport(userId);
         });
         socket.on('cmd:reset', () => {
             stopAutoStep(userId);
             sendCommand(userId, 'RESET');
-            markDiskDirty(userId);
+            requestFsExport(userId);
         });
         socket.on('cmd:reset_stats', () => {
             sendCommand(userId, 'RESET_STATS');
@@ -123,17 +124,17 @@ export function registerSocketEvents(io) {
         });
         socket.on('cmd:file_rename', (data) => {
             if (!data) return;
-            const safeFileId = String(data.fileId).replace(/[^a-zA-Z0-9_-]/g, '');
-            const safeName = String(data.newName).replace(/[^a-zA-Z0-9_.\-]/g, '');
+            const safeFileId = String(data.fileId ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
+            const safeName = String(data.newName ?? '').replace(/[^a-zA-Z0-9_.\-]/g, '');
             if (safeFileId && safeName) {
                 sendCommand(userId, `FILE_RENAME ${safeFileId} ${safeName}`);
-                markDiskDirty(userId);
+                requestFsExport(userId);
             }
         });
         socket.on('cmd:set_scheduler', (data) => {
             if (!data) return;
             const allowed = ['FCFS', 'SJF', 'SRTF', 'PRIORITY', 'RR', 'CFS'];
-            const type = String(data.type).toUpperCase();
+            const type = String(data.type ?? '').toUpperCase();
             if (!allowed.includes(type)) return;
 
             if (type === 'RR') {
@@ -150,20 +151,20 @@ export function registerSocketEvents(io) {
         socket.on('cmd:set_alloc', (data) => {
             if (!data) return;
             const allowed = ['FirstFit', 'BestFit', 'WorstFit'];
-            const type = String(data.type);
+            const type = String(data.type ?? '');
             if (!allowed.includes(type)) return;
             sendCommand(userId, `SET_ALLOC ${type}`);
         });
         socket.on('cmd:set_page_policy', (data) => {
             if (!data) return;
             const allowed = ['LRU', 'FIFO'];
-            const policy = String(data.policy).toUpperCase();
+            const policy = String(data.policy ?? '').toUpperCase();
             if (!allowed.includes(policy)) return;
             sendCommand(userId, `SET_PAGE_POLICY ${policy}`);
         });
         socket.on('cmd:access_mem', (data) => {
             if (!data) return;
-            const safePID = String(data.pid).replace(/[^a-zA-Z0-9_-]/g, '');
+            const safePID = String(data.pid ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
             const addr = parseInt(data.logicalAddress, 10) || 0;
             if (safePID) {
                 sendCommand(userId, `ACCESS_MEM ${safePID} ${addr}`);
@@ -175,7 +176,7 @@ export function registerSocketEvents(io) {
             if (!data) return;
             const { name, priority, arrival, burst, memory, weight } = data;
 
-            const safeName = String(name).replace(/[^a-zA-Z0-9_-]/g, '');
+            const safeName = String(name ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
             const p = parseInt(priority, 10) || 1;
             const a = parseInt(arrival, 10) || 0;
             const b = parseInt(burst, 10) || 1;
@@ -190,14 +191,14 @@ export function registerSocketEvents(io) {
         // ── Process termination ───────────────────────────────────────────────
         socket.on('cmd:kill_process', (data) => {
             if (!data) return;
-            const safePID = String(data.pid).replace(/[^a-zA-Z0-9_-]/g, '');
+            const safePID = String(data.pid ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
             if (safePID) {
                 sendCommand(userId, `KILL ${safePID}`);
             }
         });
         socket.on('cmd:remove_process', (data) => {
             if (!data) return;
-            const safePID = String(data.pid).replace(/[^a-zA-Z0-9_-]/g, '');
+            const safePID = String(data.pid ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
             if (safePID) {
                 sendCommand(userId, `REMOVE ${safePID}`);
             }
@@ -207,38 +208,38 @@ export function registerSocketEvents(io) {
         socket.on('cmd:dir_create', (data) => {
             if (!data) return;
             const { name, parentDirId } = data;
-            const safeName = String(name).replace(/[^a-zA-Z0-9_.\-]/g, '');
+            const safeName = String(name ?? '').replace(/[^a-zA-Z0-9_.\-]/g, '');
             const safeParent = parentDirId ? String(parentDirId).replace(/[^a-zA-Z0-9_-]/g, '') : '';
 
             if (safeName) {
                 sendCommand(userId, safeParent ? `DIR_CREATE ${safeName} ${safeParent}` : `DIR_CREATE ${safeName}`);
-                markDiskDirty(userId);
+                requestFsExport(userId);
             }
         });
         socket.on('cmd:dir_delete', (data) => {
             if (!data) return;
-            const safeDirId = String(data.dirId).replace(/[^a-zA-Z0-9_-]/g, '');
+            const safeDirId = String(data.dirId ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
             if (safeDirId) {
                 sendCommand(userId, `DIR_DELETE ${safeDirId}`);
-                markDiskDirty(userId);
+                requestFsExport(userId);
             }
         });
         socket.on('cmd:dir_rename', (data) => {
             if (!data) return;
-            const safeDirId = String(data.dirId).replace(/[^a-zA-Z0-9_-]/g, '');
-            const safeName = String(data.newName).replace(/[^a-zA-Z0-9_.\-]/g, '');
+            const safeDirId = String(data.dirId ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
+            const safeName = String(data.newName ?? '').replace(/[^a-zA-Z0-9_.\-]/g, '');
             if (safeDirId && safeName) {
                 sendCommand(userId, `DIR_RENAME ${safeDirId} ${safeName}`);
-                markDiskDirty(userId);
+                requestFsExport(userId);
             }
         });
         socket.on('cmd:dir_move', (data) => {
             if (!data) return;
-            const safeDirId = String(data.dirId).replace(/[^a-zA-Z0-9_-]/g, '');
-            const safeNewParent = String(data.newParentDirId).replace(/[^a-zA-Z0-9_-]/g, '');
+            const safeDirId = String(data.dirId ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
+            const safeNewParent = String(data.newParentDirId ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
             if (safeDirId && safeNewParent) {
                 sendCommand(userId, `DIR_MOVE ${safeDirId} ${safeNewParent}`);
-                markDiskDirty(userId);
+                requestFsExport(userId);
             }
         });
 
@@ -247,8 +248,8 @@ export function registerSocketEvents(io) {
             if (!data) return;
             const { ownerPID, name, sizeInBlocks, dirId } = data;
 
-            const safePID = String(ownerPID).replace(/[^a-zA-Z0-9_-]/g, '');
-            const safeName = String(name).replace(/[^a-zA-Z0-9_.\-]/g, '');
+            const safePID = String(ownerPID ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
+            const safeName = String(name ?? '').replace(/[^a-zA-Z0-9_.\-]/g, '');
             const safeBlocks = parseInt(sizeInBlocks, 10);
             const safeDirId = dirId ? String(dirId).replace(/[^a-zA-Z0-9_-]/g, '') : '';
 
@@ -259,68 +260,68 @@ export function registerSocketEvents(io) {
                         ? `FILE_CREATE ${safePID} ${safeName} ${safeBlocks} ${safeDirId}`
                         : `FILE_CREATE ${safePID} ${safeName} ${safeBlocks}`
                 );
-                markDiskDirty(userId);
+                requestFsExport(userId);
             }
         });
         socket.on('cmd:file_delete', (data) => {
             if (!data) return;
-            const safeFileId = String(data.fileId).replace(/[^a-zA-Z0-9_-]/g, '');
+            const safeFileId = String(data.fileId ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
             if (safeFileId) {
                 sendCommand(userId, `FILE_DELETE ${safeFileId}`);
-                markDiskDirty(userId);
+                requestFsExport(userId);
             }
         });
         socket.on('cmd:file_move', (data) => {
             if (!data) return;
-            const safeFileId = String(data.fileId).replace(/[^a-zA-Z0-9_-]/g, '');
-            const safeNewDirId = String(data.newDirId).replace(/[^a-zA-Z0-9_-]/g, '');
+            const safeFileId = String(data.fileId ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
+            const safeNewDirId = String(data.newDirId ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
             if (safeFileId && safeNewDirId) {
                 sendCommand(userId, `FILE_MOVE ${safeFileId} ${safeNewDirId}`);
-                markDiskDirty(userId);
+                requestFsExport(userId);
             }
         });
         socket.on('cmd:file_open', (data) => {
             if (!data) return;
-            const safeFileId = String(data.fileId).replace(/[^a-zA-Z0-9_-]/g, '');
-            const safePID = String(data.byPID).replace(/[^a-zA-Z0-9_-]/g, '');
+            const safeFileId = String(data.fileId ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
+            const safePID = String(data.byPID ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
             if (safeFileId && safePID) {
                 sendCommand(userId, `FILE_OPEN ${safeFileId} ${safePID}`);
             }
         });
         socket.on('cmd:file_close', (data) => {
             if (!data) return;
-            const safeFileId = String(data.fileId).replace(/[^a-zA-Z0-9_-]/g, '');
-            const safePID = String(data.byPID).replace(/[^a-zA-Z0-9_-]/g, '');
+            const safeFileId = String(data.fileId ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
+            const safePID = String(data.byPID ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
             if (safeFileId && safePID) {
                 sendCommand(userId, `FILE_CLOSE ${safeFileId} ${safePID}`);
             }
         });
         socket.on('cmd:file_read', (data) => {
             if (!data) return;
-            const safeFileId = String(data.fileId).replace(/[^a-zA-Z0-9_-]/g, '');
-            const safePID = String(data.byPID).replace(/[^a-zA-Z0-9_-]/g, '');
+            const safeFileId = String(data.fileId ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
+            const safePID = String(data.byPID ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
             if (safeFileId && safePID) {
                 sendCommand(userId, `FILE_READ ${safeFileId} ${safePID}`);
             }
         });
         socket.on('cmd:file_write', (data) => {
             if (!data) return;
-            const safeFileId = String(data.fileId).replace(/[^a-zA-Z0-9_-]/g, '');
-            const safePID = String(data.byPID).replace(/[^a-zA-Z0-9_-]/g, '');
+            const safeFileId = String(data.fileId ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
+            const safePID = String(data.byPID ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
             const b64Content = Buffer.from(String(data.content ?? ''), 'utf-8').toString('base64');
             if (safeFileId && safePID) {
                 sendCommand(userId, `FILE_WRITE ${safeFileId} ${safePID} ${b64Content}`);
-                markDiskDirty(userId);
+                requestFsExport(userId);
             }
         });
         socket.on('cmd:file_append', (data) => {
             if (!data) return;
-            const safeFileId = String(data.fileId).replace(/[^a-zA-Z0-9_-]/g, '');
-            const safePID = String(data.byPID).replace(/[^a-zA-Z0-9_-]/g, '');
+            const safeFileId = String(data.fileId ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
+            const safePID = String(data.byPID ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
             const b64Content = Buffer.from(String(data.content ?? ''), 'utf-8').toString('base64');
             if (safeFileId && safePID) {
                 sendCommand(userId, `FILE_APPEND ${safeFileId} ${safePID} ${b64Content}`);
-                markDiskDirty(userId);
+                requestFsExport(userId);
             }
         });
 

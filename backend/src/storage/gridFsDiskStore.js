@@ -65,7 +65,7 @@ function getBucket() {
 async function findLatestFile(bucket, key) {
     const docs = await bucket
         .find({ filename: key })
-        .sort({ uploadDate: -1 })
+        .sort({ uploadDate: -1, _id: -1 })
         .limit(1)
         .toArray();
     return docs[0] || null;

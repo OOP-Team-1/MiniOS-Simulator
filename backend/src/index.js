@@ -16,7 +16,6 @@ import {
     markDiskDirty
 } from './engine/processManager.js';
 import { registerSocketEvents } from './sockets/socketHandler.js';
-import { writeVfs } from './storage/vfsStore.js';
 
 // Fail fast on missing required auth environment variables.
 validateAuthEnv();
@@ -120,9 +119,6 @@ registerEngineHandlers({
 
     onFsExport: (userId, { user, snapshotText }) => {
         if (!String(user ?? '').trim()) return;
-        writeVfs(userId, snapshotText, user).catch((err) => {
-            console.error(`[VFS] Async persist error for ${userId}: ${err.message}`);
-        });
         markDiskDirty(userId);
         io.to(`user:${userId}`).emit('vfs:snapshot', { userId, user, snapshot: snapshotText });
         sendCommand(userId, 'STATE');
@@ -203,6 +199,9 @@ process.on('SIGTERM', () => handleShutdown('SIGTERM'));
 process.on('uncaughtException', (err) => {
     console.error('[Backend] Uncaught Exception:', err);
     handleShutdown(1);
+});
+process.on('unhandledRejection', (err) => {
+    console.error('[Backend] Unhandled Rejection:', err);
 });
 
 start().catch((err) => {

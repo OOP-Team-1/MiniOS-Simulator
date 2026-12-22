@@ -273,7 +273,7 @@ router.post('/logout', async (req, res) => {
         const bearer = isPlainString(authHeader) && authHeader.startsWith('Bearer ')
             ? authHeader.slice(7).trim()
             : null;
-        const rawAccess = req.cookies?.accessToken || bearer;
+        const rawAccess = bearer || req.cookies?.accessToken;
         if (isPlainString(rawAccess) && rawAccess) {
             try {
                 const decoded = jwt.verify(rawAccess, process.env.ACCESS_TOKEN_SECRET, {

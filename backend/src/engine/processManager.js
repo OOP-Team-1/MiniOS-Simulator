@@ -8,7 +8,7 @@ import {
     getUserDiskPath
 } from '../config/paths.js';
 import { createStreamParser } from './streamParser.js';
-import { readVfs, vfsRecordTimestamp, normalizeUser } from '../storage/vfsStore.js';
+import { readVfs, writeVfs, vfsRecordTimestamp, normalizeUser } from '../storage/vfsStore.js';
 import {
     isGridFsReady,
     buildUserDiskKey,
@@ -29,6 +29,9 @@ import User from '../models/User.js';
 // Multiple sockets/tabs for the same userId are ref-counted and share that
 // user's single engine process so they never race on the same disk.img file.
 // ---------------------------------------------------------------------------
+
+const SILENT_EXPORT_CMD = ' ';
+const SILENT_EXPORT_B64 = Buffer.from(SILENT_EXPORT_CMD, 'utf-8').toString('base64');
 
 const sessions = new Map();
 let engineHandlers = {};
@@ -58,8 +61,12 @@ function getOrCreateSession(userId, username = '') {
             diskPath,
             lastEtag: null,
             dirty: false,
+            fsDirty: false,
             inFlight: false,
-            syncTimer: null
+            syncTimer: null,
+            pendingSilentShells: 0,
+            vfsWritePromise: Promise.resolve(),
+            exportWaiters: []
         };
         sessions.set(safeId, session);
     } else if (username) {
@@ -141,7 +148,18 @@ function spawnEngineForSession(session) {
             engineHandlers.onEngineError?.(session.userId, engineError);
         },
         onFsExport: (payload) => {
+            // Never let a pre-load seed tree overwrite a user's saved files in MongoDB.
+            if (!session.engineEverLoadedUser) return;
             const snapshotText = Buffer.from(payload.snapshot || '', 'base64').toString('utf-8');
+            const writeTask = queueVfsWrite(session.userId, snapshotText, session.username);
+            // Resolve any waiters (e.g. flushAndCloseSession) after MongoDB write completes.
+            if (session.exportWaiters.length) {
+                const waiters = session.exportWaiters.splice(0, session.exportWaiters.length);
+                writeTask.finally(() => {
+                    for (const resolve of waiters) resolve();
+                });
+            }
+            session.fsDirty = false;
             engineHandlers.onFsExport?.(session.userId, {
                 ...payload,
                 user: session.username,
@@ -149,6 +167,10 @@ function spawnEngineForSession(session) {
             });
         },
         onShellResult: (result) => {
+            if (session.pendingSilentShells > 0 && result?.command === SILENT_EXPORT_CMD) {
+                session.pendingSilentShells -= 1;
+                return;
+            }
             engineHandlers.onShellResult?.(session.userId, result);
         },
         onCwdResult: (result) => {
@@ -283,25 +305,33 @@ export async function detachSocket(userId, socketId) {
     return { remainingSockets };
 }
 
-export async function loadUser(userId, username, browserSnapshot = null, browserUpdatedAt = null) {
+export async function loadUser(userId, username, browserSnapshot = null, _browserUpdatedAt = null) {
     const safeId = assertValidUserId(userId);
     const session = await startUserSession(safeId, username, { pullRemote: true });
     const normalized = normalizeUser(username || session.username);
     session.username = normalized;
+
+    // If this user's engine is already live and loaded (e.g. second tab opening),
+    // never overwrite the live RAM filesystem with an older snapshot — just
+    // emit the live state and sync it.
+    if (session.engineEverLoadedUser && session.process && !session.process.killed) {
+        requestFsExport(safeId);
+        sendCommand(safeId, 'STATE');
+        return { user: normalized, userId: safeId, source: 'live' };
+    }
+
     session.engineEverLoadedUser = true;
 
+    // MongoDB is the authoritative source of truth whenever present (avoids
+    // browser clock skew letting an older IndexedDB copy overwrite MongoDB).
     const stored = await readVfs(safeId);
     let snapshotText = stored?.snapshot || null;
     let source = snapshotText ? 'server' : 'none';
 
     const hasBrowser = typeof browserSnapshot === 'string' && browserSnapshot.length > 0;
-    if (hasBrowser) {
-        const browserTs = Number(browserUpdatedAt) || 0;
-        const serverTs = vfsRecordTimestamp(stored);
-        if (!snapshotText || (browserTs > 0 && browserTs > serverTs)) {
-            snapshotText = browserSnapshot;
-            source = 'browser';
-        }
+    if (!snapshotText && hasBrowser) {
+        snapshotText = browserSnapshot;
+        source = 'browser';
     }
 
     const payload = snapshotText
@@ -318,6 +348,7 @@ function scheduleUserReload(session, delayMs) {
         if (session.isShuttingDown || sessions.get(session.userId) !== session) return;
         if (!session.engineEverLoadedUser) return;
 
+        try { await session.vfsWritePromise; } catch { /* best effort */ }
         const stored = await readVfs(session.userId);
         if (session.isShuttingDown || sessions.get(session.userId) !== session) return;
         const payload = stored?.snapshot
@@ -501,6 +532,55 @@ export async function killUserEngine(userId) {
     await terminateChildProcess(session);
 }
 
+export function queueVfsWrite(userId, snapshotText, username = '') {
+    const safeId = assertValidUserId(userId);
+    const session = sessions.get(safeId);
+    if (!session) {
+        return writeVfs(safeId, snapshotText, username);
+    }
+    // Serialize writes per user so an older snapshot can never overwrite a newer one.
+    session.vfsWritePromise = session.vfsWritePromise
+        .catch(() => {})
+        .then(() => writeVfs(safeId, snapshotText, username || session.username))
+        .catch((err) => {
+            console.error(`[VFS] Async persist error for ${safeId}: ${err.message}`);
+            return null;
+        });
+    return session.vfsWritePromise;
+}
+
+export function requestFsExport(userId) {
+    const safeId = assertValidUserId(userId);
+    const session = sessions.get(safeId);
+    if (!session || !session.engineEverLoadedUser || session.isShuttingDown) return;
+    session.fsDirty = true;
+    session.pendingSilentShells += 1;
+    sendCommand(safeId, `SHELL ${SILENT_EXPORT_B64}`);
+    markDiskDirty(safeId);
+}
+
+function waitForFsExport(session, timeoutMs = 2000) {
+    if (!session.process || session.process.killed || !session.engineEverLoadedUser) {
+        return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+        let settled = false;
+        const done = () => {
+            if (settled) return;
+            settled = true;
+            const idx = session.exportWaiters.indexOf(done);
+            if (idx !== -1) session.exportWaiters.splice(idx, 1);
+            clearTimeout(timer);
+            resolve();
+        };
+        const timer = setTimeout(done, timeoutMs);
+        timer.unref?.();
+        session.exportWaiters.push(done);
+        session.pendingSilentShells += 1;
+        sendCommand(session.userId, `SHELL ${SILENT_EXPORT_B64}`);
+    });
+}
+
 export async function flushAndCloseSession(userId) {
     const safeId = assertValidUserId(userId);
     const session = sessions.get(safeId);
@@ -511,7 +591,6 @@ export async function flushAndCloseSession(userId) {
     }
 
     session.closingPromise = (async () => {
-        session.isShuttingDown = true;
         stopUserAutoStep(safeId);
 
         if (session.syncTimer) {
@@ -519,10 +598,24 @@ export async function flushAndCloseSession(userId) {
             session.syncTimer = null;
         }
 
-        // Wait for any in-progress startup before terminating and flushing.
+        // Wait for any in-progress startup before flushing and terminating.
         if (session.startPromise) {
             try { await session.startPromise; } catch { /* ignore */ }
         }
+
+        // Capture a final FS_EXPORT snapshot into MongoDB BEFORE killing C++.
+        if (session.process && session.engineEverLoadedUser) {
+            try {
+                await waitForFsExport(session, 5000);
+            } catch { /* best effort */ }
+        }
+
+        session.isShuttingDown = true;
+
+        // Wait for any queued MongoDB VFS snapshot writes to finish.
+        try {
+            await session.vfsWritePromise;
+        } catch { /* best effort */ }
 
         // Stop the C++ engine first so DiskStorage flushes and closes disk.img.
         await terminateChildProcess(session);
