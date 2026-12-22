@@ -1,11 +1,52 @@
 import { io } from 'socket.io-client';
+import { BACKEND_URL, refreshSession } from './auth';
 
-// Single shared socket.io connection for the whole app. Both the desktop
-// (App.jsx) and the file editor talk to the backend through it, so the real
-// C++ engine remains the one source of truth for command results.
-const BACKEND_URL = import.meta.env?.VITE_BACKEND_URL || 'http://localhost:5000';
+// Single shared socket.io connection for the whole app. Connects only after
+// authentication and sends httpOnly session cookies via `withCredentials`.
+export const socket = io(BACKEND_URL, {
+    autoConnect: false,
+    withCredentials: true
+});
 
-export const socket = io(BACKEND_URL, { autoConnect: true });
+let refreshedAfterConnectError = false;
+let socketAuthFailureHandler = null;
+
+export function setSocketAuthFailureHandler(handler) {
+    socketAuthFailureHandler = typeof handler === 'function' ? handler : null;
+}
+
+socket.on('connect', () => {
+    refreshedAfterConnectError = false;
+});
+
+socket.on('connect_error', async (err) => {
+    const code = err?.data?.code || err?.message;
+    if (code === 'TOKEN_EXPIRED' && !refreshedAfterConnectError) {
+        refreshedAfterConnectError = true;
+        const refreshed = await refreshSession();
+        if (refreshed) {
+            socket.connect();
+            return;
+        }
+        socketAuthFailureHandler?.();
+    } else if (code === 'TOKEN_MISSING' || code === 'TOKEN_INVALID') {
+        socketAuthFailureHandler?.();
+    }
+});
+
+export function connectSocket() {
+    refreshedAfterConnectError = false;
+    if (!socket.connected) {
+        socket.connect();
+    }
+}
+
+export function disconnectSocket() {
+    refreshedAfterConnectError = false;
+    if (socket.connected) {
+        socket.disconnect();
+    }
+}
 
 // Resolves with the first payload for `event` that satisfies `predicate`.
 // Used for request/response flows (editor save, file read) where the engine

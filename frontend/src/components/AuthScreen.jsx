@@ -1,12 +1,11 @@
-import React, { useMemo, useState } from 'react';
-import { AlertTriangle, ArrowRight, Lock, Monitor, ShieldCheck, User, UserPlus, Users } from 'lucide-react';
-import { accountExists, listKnownUsers, loginAccount, registerAccount } from '../lib/accountStore';
-import { userKey } from '../lib/user';
+import React, { useState } from 'react';
+import { AlertTriangle, ArrowRight, Lock, Mail, Monitor, ShieldCheck, User, UserPlus } from 'lucide-react';
+import { loginAccount, registerAccount } from '../lib/accountStore';
 
 export default function AuthScreen({ onAuthenticated }) {
-    const knownUsers = useMemo(() => listKnownUsers(), []);
-    const [mode, setMode] = useState(knownUsers.length ? 'login' : 'register');
-    const [username, setUsername] = useState(knownUsers[0] || '');
+    const [mode, setMode] = useState('login');
+    const [username, setUsername] = useState('');
+    const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [confirm, setConfirm] = useState('');
     const [error, setError] = useState('');
@@ -18,35 +17,24 @@ export default function AuthScreen({ onAuthenticated }) {
         setError('');
 
         const name = username.trim();
-        if (!name) return setError('Enter a username.');
+        if (!name) return setError(mode === 'register' ? 'Enter a username.' : 'Enter a username or email.');
+        if (mode === 'register' && !email.trim()) return setError('Enter an email address.');
         if (!password) return setError('Enter a password.');
 
         setBusy(true);
         try {
             if (mode === 'register') {
                 if (password !== confirm) throw new Error('The two passwords do not match.');
-                if (await accountExists(name)) {
-                    throw new Error('That username already exists on this device. Try logging in instead.');
-                }
-                const user = await registerAccount(name, password);
+                const user = await registerAccount(name, email.trim(), password);
                 await onAuthenticated(user, true);
             } else {
                 const user = await loginAccount(name, password);
-                if (!user) throw new Error('Incorrect username or password.');
                 await onAuthenticated(user, false);
             }
         } catch (err) {
             setError(err.message || 'Something went wrong.');
             setBusy(false);
         }
-    };
-
-    const chooseUser = (user) => {
-        setMode('login');
-        setUsername(user);
-        setPassword('');
-        setConfirm('');
-        setError('');
     };
 
     return (
@@ -88,45 +76,40 @@ export default function AuthScreen({ onAuthenticated }) {
                     ))}
                 </div>
 
-                {mode === 'login' && knownUsers.length > 0 && (
-                    <div className="mb-5">
-                        <p className="mb-2 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                            <Users className="h-3.5 w-3.5" /> Returning users
-                        </p>
-                        <div className="flex flex-wrap gap-2">
-                            {knownUsers.map((user) => (
-                                <button
-                                    key={userKey(user)}
-                                    type="button"
-                                    onClick={() => chooseUser(user)}
-                                    className={`rounded-lg border px-3 py-1.5 text-xs transition ${
-                                        userKey(username) === userKey(user)
-                                            ? 'border-sky-300/40 bg-sky-400/15 text-sky-100'
-                                            : 'border-white/[0.12] bg-white/[0.05] text-slate-200 hover:bg-white/[0.1]'
-                                    }`}
-                                >
-                                    {user}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                )}
-
                 <form onSubmit={submit} className="space-y-4">
                     <label className="block">
-                        <span className="mb-1.5 block text-[10px] font-medium uppercase tracking-[0.12em] text-slate-300">Username</span>
+                        <span className="mb-1.5 block text-[10px] font-medium uppercase tracking-[0.12em] text-slate-300">
+                            {mode === 'register' ? 'Username' : 'Username or email'}
+                        </span>
                         <div className="flex items-center gap-2 rounded-lg border border-white/[0.18] bg-white/[0.06] px-3 backdrop-blur-sm focus-within:border-sky-300/60 focus-within:bg-white/[0.1]">
                             <User className="h-4 w-4 shrink-0 text-slate-400" />
                             <input
                                 autoFocus
                                 value={username}
                                 onChange={(event) => setUsername(event.target.value)}
-                                placeholder="e.g. student"
+                                placeholder={mode === 'register' ? 'e.g. student' : 'username or email'}
                                 autoComplete="username"
                                 className="min-w-0 flex-1 border-0 bg-transparent py-2.5 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:outline-none"
                             />
                         </div>
                     </label>
+
+                    {mode === 'register' && (
+                        <label className="block">
+                            <span className="mb-1.5 block text-[10px] font-medium uppercase tracking-[0.12em] text-slate-300">Email</span>
+                            <div className="flex items-center gap-2 rounded-lg border border-white/[0.18] bg-white/[0.06] px-3 backdrop-blur-sm focus-within:border-sky-300/60 focus-within:bg-white/[0.1]">
+                                <Mail className="h-4 w-4 shrink-0 text-slate-400" />
+                                <input
+                                    type="email"
+                                    value={email}
+                                    onChange={(event) => setEmail(event.target.value)}
+                                    placeholder="you@example.com"
+                                    autoComplete="email"
+                                    className="min-w-0 flex-1 border-0 bg-transparent py-2.5 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:outline-none"
+                                />
+                            </div>
+                        </label>
+                    )}
 
                     <label className="block">
                         <span className="mb-1.5 block text-[10px] font-medium uppercase tracking-[0.12em] text-slate-300">Password</span>
@@ -177,8 +160,7 @@ export default function AuthScreen({ onAuthenticated }) {
                 </form>
 
                 <p className="mt-5 text-[10px] leading-5 text-slate-400/80">
-                    Accounts are stored only in this browser (IndexedDB). Passwords are salted and hashed with
-                    PBKDF2-SHA256; this is a simulator, not a secure credential store, so please don't reuse a real password.
+                    Each account has an isolated MiniOS session and virtual disk persisted via the server.
                 </p>
             </div>
         </div>

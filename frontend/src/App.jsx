@@ -5,8 +5,10 @@ import {
   Minimize2, Monitor, Moon, NotepadText, Pause, Pencil, Plus, Power, Play, RotateCcw, Search, Settings, ShieldCheck,
   SlidersHorizontal, Terminal, Trash2, Wifi, X, Zap,
 } from 'lucide-react';
-import { socket } from './lib/socket';
+import { socket, connectSocket, disconnectSocket, setSocketAuthFailureHandler } from './lib/socket';
 import { normalizeUser } from './lib/user';
+import { getCurrentUser, logoutUser, setAuthFailureHandler } from './lib/auth';
+import { clearStorageNamespace, setStorageNamespace } from './lib/idb';
 import AuthScreen from './components/AuthScreen';
 import TextEditor from './components/TextEditor';
 import { loadBrowserSnapshotRecord, saveBrowserSnapshot } from './lib/vfsStore';
@@ -153,18 +155,7 @@ export default function App() {
   const [wallpaperName, setWallpaperName] = useState('pexels-hakantahmaz-6015200.jpg');
   const [iconSize, setIconSize] = useState('md');
   const [dockPosition, setDockPosition] = useState('left');
-  const [pinnedApps, setPinnedApps] = useState(() => {
-    try {
-      const saved = localStorage.getItem(PINNED_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return DEFAULT_PINNED_APPS;
-  });
+  const [pinnedApps, setPinnedApps] = useState(DEFAULT_PINNED_APPS);
   const [dockContextMenu, setDockContextMenu] = useState(null);
   const [dockTooltip, setDockTooltip] = useState(null);
   const [windows, setWindows] = useState(INITIAL_WINDOWS);
@@ -238,6 +229,7 @@ export default function App() {
   const [toast, setToast] = useState('');
 
   const [session, setSession] = useState(null);
+  const [authChecking, setAuthChecking] = useState(true);
   const [shellPrompt, setShellPrompt] = useState('');
   const sessionRef = useRef(null);
   const deletedPidsRef = useRef(new Set());
@@ -249,12 +241,13 @@ export default function App() {
   const pendingHomeRef = useRef(null);
 
   useEffect(() => {
+    if (!session?.id) return;
     try {
-      localStorage.setItem(PINNED_STORAGE_KEY, JSON.stringify(pinnedApps));
+      localStorage.setItem(`${PINNED_STORAGE_KEY}:${session.id}`, JSON.stringify(pinnedApps));
     } catch {
       // ignore storage errors
     }
-  }, [pinnedApps]);
+  }, [pinnedApps, session?.id]);
 
   useEffect(() => {
     const timer = setInterval(() => setCurrentTime(new Date()), 1000);
@@ -396,34 +389,39 @@ export default function App() {
       setToast(`Engine Error: ${data.message}`);
     });
 
+    socket.on('disk:sync_warning', (data) => {
+      if (data?.message) setToast(data.message);
+    });
+
     return () => {
       socket.off('telemetry:update');
       socket.off('engine:restarted');
       socket.off('engine:command_error');
+      socket.off('disk:sync_warning');
     };
   }, []);
 
   useEffect(() => {
     socket.on('vfs:snapshot', (data) => {
-      if (data && data.user && typeof data.snapshot === 'string' && data.snapshot) {
-        saveBrowserSnapshot(data.user, data.snapshot);
+      const current = sessionRef.current;
+      if (data && data.userId && current?.id === data.userId && typeof data.snapshot === 'string' && data.snapshot) {
+        saveBrowserSnapshot(data.userId, data.snapshot, data.user);
       }
     });
 
     const handleConnect = () => {
       const current = sessionRef.current;
-      if (!current) return;
+      if (!current?.id) return;
       pendingHomeRef.current = normalizeUser(current.user);
-      loadBrowserSnapshotRecord(current.user)
+      loadBrowserSnapshotRecord(current.id)
         .then((record) => {
           socket.emit('vfs:load', {
-            user: current.user,
             snapshot: record?.snapshot ?? null,
             snapshotUpdatedAt: record?.updatedAt ?? null,
           });
         })
         .catch(() => {
-          socket.emit('vfs:load', { user: current.user, snapshot: null, snapshotUpdatedAt: null });
+          socket.emit('vfs:load', { snapshot: null, snapshotUpdatedAt: null });
         });
     };
     socket.on('connect', handleConnect);
@@ -1109,33 +1107,25 @@ export default function App() {
     setRenameTarget(null);
   };
 
-  const handleAuthenticated = async (username, isNew) => {
-    let snapshot = null;
-    let snapshotUpdatedAt = null;
-    if (!isNew) {
-      try {
-        const record = await loadBrowserSnapshotRecord(username);
-        snapshot = record?.snapshot ?? null;
-        snapshotUpdatedAt = record?.updatedAt ?? null;
-      } catch {
-        snapshot = null;
-        snapshotUpdatedAt = null;
-      }
-    }
-    pendingHomeRef.current = normalizeUser(username);
-    socket.emit('vfs:load', { user: username, snapshot, snapshotUpdatedAt });
-    setCurrentDirId('D0');
-    setSelectedFileKeys([]);
-    setShellPrompt('');
-    setTermHistory(['MINIOS shell 2.4.0', `Signed in as ${username}.`, '']);
-    setSession({ user: username });
-    sessionRef.current = { user: username };
-  };
-
-  const handleLogout = () => {
+  const clearClientSession = () => {
     pendingHomeRef.current = null;
+    deletedPidsRef.current.clear();
+    lastEventSeqRef.current = 0;
+    clearStorageNamespace();
+    disconnectSocket();
     setSession(null);
     sessionRef.current = null;
+    setPinnedApps(DEFAULT_PINNED_APPS);
+    setProcesses([]);
+    setGanttTimeline([]);
+    setReadyQueue([]);
+    setCfsState(null);
+    setActiveCpu({ pid: 'NONE', name: 'IDLE', isIdle: true });
+    setMemoryStats(null);
+    setPagingStats(null);
+    setDiskStats(null);
+    setFsDirectories([{ dirId: 'D0', name: '/', parentDirId: '', createdAt: 0 }]);
+    setFsFiles([]);
     setEditorTabs([]);
     setActiveEditorTab(null);
     setEditorOpenRequest(null);
@@ -1143,12 +1133,94 @@ export default function App() {
     setShellPrompt('');
     setCurrentDirId('D0');
     setSelectedFileKeys([]);
+    setFileClipboard(null);
     setTermHistory(['MINIOS shell 2.4.0', 'Type help to see supported commands.', '']);
     setWindows(INITIAL_WINDOWS);
     setActiveWindow('process-manager');
-    socket.emit('timer:pause');
     setIsClockRunning(false);
   };
+
+  const handleAuthenticated = async (userObj, isNew) => {
+    const userId = String(userObj?._id ?? userObj?.id ?? '').trim();
+    const username = String(userObj?.username ?? '').trim();
+    if (!userId || !username) {
+      throw new Error('Invalid user response from server.');
+    }
+
+    setStorageNamespace(userId);
+    try {
+      const savedPins = localStorage.getItem(`${PINNED_STORAGE_KEY}:${userId}`);
+      if (savedPins) {
+        const parsed = JSON.parse(savedPins);
+        if (Array.isArray(parsed)) setPinnedApps(parsed);
+      } else {
+        setPinnedApps(DEFAULT_PINNED_APPS);
+      }
+    } catch {
+      setPinnedApps(DEFAULT_PINNED_APPS);
+    }
+
+    const nextSession = { id: userId, user: username, email: userObj?.email || '' };
+    setSession(nextSession);
+    sessionRef.current = nextSession;
+    pendingHomeRef.current = normalizeUser(username);
+    setCurrentDirId('D0');
+    setSelectedFileKeys([]);
+    setShellPrompt('');
+    setTermHistory(['MINIOS shell 2.4.0', `Signed in as ${username}.`, '']);
+
+    if (socket.connected) {
+      let snapshot = null;
+      let snapshotUpdatedAt = null;
+      if (!isNew) {
+        try {
+          const record = await loadBrowserSnapshotRecord(userId);
+          snapshot = record?.snapshot ?? null;
+          snapshotUpdatedAt = record?.updatedAt ?? null;
+        } catch {
+          snapshot = null;
+          snapshotUpdatedAt = null;
+        }
+      }
+      socket.emit('vfs:load', { snapshot, snapshotUpdatedAt });
+    } else {
+      connectSocket();
+    }
+  };
+
+  const handleLogout = async () => {
+    socket.emit('timer:pause');
+    await logoutUser();
+    clearClientSession();
+  };
+
+  useEffect(() => {
+    let active = true;
+    const onAuthFail = () => {
+      if (active && sessionRef.current) {
+        clearClientSession();
+      }
+    };
+    setAuthFailureHandler(onAuthFail);
+    setSocketAuthFailureHandler(onAuthFail);
+
+    getCurrentUser()
+      .then((data) => {
+        if (!active) return;
+        if (data?.user) {
+          handleAuthenticated(data.user, false).catch(() => {});
+        }
+      })
+      .finally(() => {
+        if (active) setAuthChecking(false);
+      });
+
+    return () => {
+      active = false;
+      setAuthFailureHandler(null);
+      setSocketAuthFailureHandler(null);
+    };
+  }, []);
 
   useEffect(() => {
     const handleFileShortcuts = (event) => {
@@ -1198,6 +1270,14 @@ export default function App() {
   const fileSelectionBounds = fileListRef.current?.getBoundingClientRect();
   const fileSelectionStyle = selectionBox && fileSelectionBounds ? { left: Math.min(selectionBox.startX, selectionBox.currentX) - fileSelectionBounds.left, top: Math.min(selectionBox.startY, selectionBox.currentY) - fileSelectionBounds.top, width: Math.abs(selectionBox.currentX - selectionBox.startX), height: Math.abs(selectionBox.currentY - selectionBox.startY) } : null;
   const activeMaximizedWindow = windows.some((win) => win.isOpen && !win.isMinimized && win.isMaximized && win.id === activeWindow);
+
+  if (authChecking) {
+    return (
+      <div className="flex h-screen w-screen items-center justify-center bg-[#0c111b] text-xs text-slate-400">
+        Restoring session…
+      </div>
+    );
+  }
 
   if (!session) {
     return <AuthScreen onAuthenticated={handleAuthenticated} />;

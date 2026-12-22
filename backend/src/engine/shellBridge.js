@@ -45,7 +45,7 @@ export function isKernelCommand(commandLine) {
     return KERNEL_VERBS.has(first);
 }
 
-export function handleKernelCommand(commandLine) {
+export function handleKernelCommand(userId, commandLine) {
     const line = String(commandLine ?? '').trim();
     if (!line) return { handled: false };
 
@@ -56,14 +56,14 @@ export function handleKernelCommand(commandLine) {
     switch (cmd) {
         case 'ps':
         case 'top': {
-            sendCommand('STATE');
-            return { handled: true, output: formatProcessTable(getLatestTelemetry()) };
+            sendCommand(userId, 'STATE');
+            return { handled: true, output: formatProcessTable(getLatestTelemetry(userId)) };
         }
 
         case 'mem':
         case 'free': {
-            sendCommand('STATE');
-            return { handled: true, output: formatMemory(getLatestTelemetry()) };
+            sendCommand(userId, 'STATE');
+            return { handled: true, output: formatMemory(getLatestTelemetry(userId)) };
         }
 
         case 'spawn': {
@@ -77,7 +77,7 @@ export function handleKernelCommand(commandLine) {
             const memory = parseInt(tokens[5], 10) || 10;
             const weight = Math.min(100, Math.max(1, parseInt(tokens[6], 10) || 10));
 
-            sendCommand(`ADD ${name} ${priority} ${arrival} ${burst} ${memory} ${weight}`);
+            sendCommand(userId, `ADD ${name} ${priority} ${arrival} ${burst} ${memory} ${weight}`);
             return {
                 handled: true,
                 output: `Spawned process '${name}' (priority ${priority}, burst ${burst}, memory ${memory}, weight ${weight}).\n`
@@ -89,7 +89,7 @@ export function handleKernelCommand(commandLine) {
             if (!pid) {
                 return { handled: true, output: 'kill: usage: kill <pid>\n' };
             }
-            sendCommand(`KILL ${pid}`);
+            sendCommand(userId, `KILL ${pid}`);
             return { handled: true, output: `Terminated process ${pid}.\n` };
         }
 
@@ -99,32 +99,32 @@ export function handleKernelCommand(commandLine) {
             if (!pid) {
                 return { handled: true, output: 'remove: usage: remove <pid>\n' };
             }
-            sendCommand(`KILL ${pid}`);
-            sendCommand(`REMOVE ${pid}`);
+            sendCommand(userId, `KILL ${pid}`);
+            sendCommand(userId, `REMOVE ${pid}`);
             return { handled: true, output: `Removed process ${pid} from process table.\n` };
         }
 
         case 'step':
         case 'tick': {
-            sendCommand('STEP');
+            sendCommand(userId, 'STEP');
             return { handled: true, output: 'Stepped simulation by one tick.\n' };
         }
 
         case 'run': {
             const intervalMs = parseInt(tokens[1], 10) || undefined;
-            stopAutoStep();
-            startAutoStep(intervalMs);
+            stopAutoStep(userId);
+            startAutoStep(userId, intervalMs);
             return { handled: true, output: 'Simulation running.\n' };
         }
 
         case 'pause': {
-            stopAutoStep();
+            stopAutoStep(userId);
             return { handled: true, output: 'Simulation paused.\n' };
         }
 
         case 'reset': {
-            stopAutoStep();
-            sendCommand('RESET');
+            stopAutoStep(userId);
+            sendCommand(userId, 'RESET');
             return { handled: true, output: 'Simulation reset.\n' };
         }
 

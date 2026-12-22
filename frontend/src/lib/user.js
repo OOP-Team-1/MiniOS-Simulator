@@ -1,12 +1,16 @@
-// A username key that is stable across case/whitespace differences. Used only
-// for browser-side storage keys — the backend normalizes the token it sends to
-// the engine independently.
+// A username key that is stable across case/whitespace differences.
 export function userKey(username) {
     return String(username ?? '').trim().toLowerCase() || 'user';
 }
 
 export function displayName(username) {
     return String(username ?? '').trim();
+}
+
+export function userNamespace(user) {
+    if (!user) return '';
+    if (typeof user === 'string') return user.trim();
+    return String(user._id ?? user.id ?? '').trim();
 }
 
 // Mirrors backend/src/storage/vfsStore.js `normalizeUser` — the exact token that

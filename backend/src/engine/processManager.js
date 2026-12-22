@@ -1,143 +1,299 @@
 import fs from 'fs';
 import { spawn } from 'child_process';
-import { ENGINE_BINARY_PATH } from '../config/paths.js';
+import {
+    ENGINE_BINARY_PATH,
+    assertValidUserId,
+    getUserRuntimeDir,
+    getUserDataDir,
+    getUserDiskPath
+} from '../config/paths.js';
 import { createStreamParser } from './streamParser.js';
-import { readVfs, writeActiveUser, readActiveUser, vfsRecordTimestamp, normalizeUser } from '../storage/vfsStore.js';
+import { readVfs, vfsRecordTimestamp, normalizeUser } from '../storage/vfsStore.js';
+import {
+    isGridFsReady,
+    buildUserDiskKey,
+    pullDiskImage,
+    pushDiskImage,
+    getDiskSyncDebounceMs
+} from '../storage/gridFsDiskStore.js';
+import User from '../models/User.js';
 
 // ---------------------------------------------------------------------------
-// Engine process lifecycle
+// Per-user engine process lifecycle
 //
-// The C++ engine is spawned once and kept alive. It is the single source of
-// truth for the virtual filesystem, so all callbacks are registered here as a
-// named handler object (rather than a long positional argument list). Callers
-// may register any subset of handlers; unknown ones are simply skipped.
+// Every authenticated user gets their own isolated C++ engine process running
+// with `cwd` set to an ephemeral scratch directory under os.tmpdir() so the
+// engine's relative "data/disk.img" never writes persistent data to the server.
+// All persistent state lives in MongoDB (User.vfsSnapshot + GridFS disk.img).
 //
-// `startEngine()` is also called with no arguments after a crash/restart, so the
-// merged handler object persists across respawns.
+// Multiple sockets/tabs for the same userId are ref-counted and share that
+// user's single engine process so they never race on the same disk.img file.
 // ---------------------------------------------------------------------------
 
-let engineProcess = null;
-let lastTelemetry = null;
+const sessions = new Map();
 let engineHandlers = {};
-let activeUser = null;
-// Distinguishes "engine respawned after a crash" (in-memory state survives)
-// from "backend just booted, engine is a brand-new process". Only the latter
-// needs to rehydrate the filesystem from the on-disk mirror.
-let engineEverLoadedUser = false;
 
-let isShuttingDown = false;
-let isRestarting = false;
-
-export function getLatestTelemetry() {
-    return lastTelemetry;
-}
-
-// The normalized username whose filesystem is currently loaded in the engine.
-export function getActiveUser() {
-    return activeUser;
-}
-
-export function startEngine(handlers = {}) {
-    // Register/merge callbacks. Restart paths call this with no args, so the
-    // original callbacks must survive.
+export function registerEngineHandlers(handlers = {}) {
     engineHandlers = { ...engineHandlers, ...handlers };
+}
 
-    if (engineProcess && !engineProcess.killed) {
-        console.warn('Engine is already running.');
-        return;
+function getOrCreateSession(userId, username = '') {
+    const safeId = assertValidUserId(userId);
+    let session = sessions.get(safeId);
+    if (!session) {
+        const diskPath = getUserDiskPath(safeId, 'disk.img');
+        session = {
+            userId: safeId,
+            username: normalizeUser(username),
+            process: null,
+            lastTelemetry: null,
+            engineEverLoadedUser: false,
+            isShuttingDown: false,
+            isRestarting: false,
+            socketIds: new Set(),
+            autoRunInterval: null,
+            startPromise: null,
+            closingPromise: null,
+            diskKey: buildUserDiskKey(safeId, 'disk.img'),
+            diskPath,
+            lastEtag: null,
+            dirty: false,
+            inFlight: false,
+            syncTimer: null
+        };
+        sessions.set(safeId, session);
+    } else if (username) {
+        session.username = normalizeUser(username);
     }
+    return session;
+}
 
-    isShuttingDown = false;
-    const freshBoot = !engineEverLoadedUser;
+export function getLatestTelemetry(userId) {
+    const safeId = assertValidUserId(userId);
+    return sessions.get(safeId)?.lastTelemetry ?? null;
+}
+
+export function getActiveUser(userId) {
+    const safeId = assertValidUserId(userId);
+    return sessions.get(safeId)?.username ?? null;
+}
+
+export function getSession(userId) {
+    const safeId = assertValidUserId(userId);
+    return sessions.get(safeId) ?? null;
+}
+
+async function persistDiskMeta(userId, { objectKey, sizeBytes, etag }, { expectedEtag } = {}) {
+    try {
+        const filter = { _id: userId };
+        if (expectedEtag) {
+            filter['diskMeta.etag'] = expectedEtag;
+        }
+        const updated = await User.findOneAndUpdate(
+            filter,
+            {
+                $set: {
+                    diskMeta: {
+                        objectKey,
+                        sizeBytes: Number(sizeBytes) || 0,
+                        etag: etag || null,
+                        lastSyncedAt: new Date()
+                    }
+                }
+            },
+            { returnDocument: 'after' }
+        );
+        if (!updated && expectedEtag) {
+            return false;
+        }
+        return true;
+    } catch (err) {
+        console.error(`[GridFS] Failed to update User.diskMeta for ${userId}: ${err.message}`);
+        return true;
+    }
+}
+
+function spawnEngineForSession(session) {
+    const runtimeDir = getUserRuntimeDir(session.userId);
+    const dataDir = getUserDataDir(session.userId);
+    fs.mkdirSync(dataDir, { recursive: true });
+
     if (process.platform !== 'win32' && fs.existsSync(ENGINE_BINARY_PATH)) {
-        try { fs.chmodSync(ENGINE_BINARY_PATH, 0o755); } catch {}
+        try { fs.chmodSync(ENGINE_BINARY_PATH, 0o755); } catch { /* best effort */ }
     }
-    engineProcess = spawn(ENGINE_BINARY_PATH);
 
-    createStreamParser(engineProcess.stdout, {
+    const child = spawn(ENGINE_BINARY_PATH, [], { cwd: runtimeDir });
+    session.process = child;
+    session.isShuttingDown = false;
+
+    createStreamParser(child.stdout, {
         onTelemetry: (telemetry) => {
-            lastTelemetry = telemetry;
-            engineHandlers.onTelemetry?.(telemetry);
+            session.lastTelemetry = telemetry;
+            engineHandlers.onTelemetry?.(session.userId, telemetry);
         },
         onError: (errorData) => {
-            engineHandlers.onError?.(errorData);
+            engineHandlers.onError?.(session.userId, errorData);
         },
         onReadResult: (readResult) => {
-            engineHandlers.onReadResult?.(readResult);
+            engineHandlers.onReadResult?.(session.userId, readResult);
         },
         onEngineError: (engineError) => {
-            engineHandlers.onEngineError?.(engineError);
+            engineHandlers.onEngineError?.(session.userId, engineError);
         },
         onFsExport: (payload) => {
-            // payload.snapshot is base64; hand callers the decoded snapshot text
-            // (the `MINIOS_VFS 1\n...` serialized form) so there is exactly one
-            // representation on the JS side.
             const snapshotText = Buffer.from(payload.snapshot || '', 'base64').toString('utf-8');
-            engineHandlers.onFsExport?.({ ...payload, snapshotText });
+            engineHandlers.onFsExport?.(session.userId, {
+                ...payload,
+                user: session.username,
+                snapshotText
+            });
         },
         onShellResult: (result) => {
-            engineHandlers.onShellResult?.(result);
+            engineHandlers.onShellResult?.(session.userId, result);
         },
         onCwdResult: (result) => {
-            engineHandlers.onCwdResult?.(result);
+            engineHandlers.onCwdResult?.(session.userId, result);
         },
         onFileSaveResult: (result) => {
-            engineHandlers.onFileSaveResult?.(result);
+            engineHandlers.onFileSaveResult?.(session.userId, result);
         }
     });
 
-    engineProcess.stderr.on('data', (chunk) => {
-        console.error(`[Engine stderr] ${chunk.toString()}`);
+    child.stderr.on('data', (chunk) => {
+        console.error(`[Engine:${session.userId} stderr] ${chunk.toString()}`);
     });
 
-    engineProcess.on('error', (err) => {
-        console.error(`[Engine] Process error: ${err.message}`);
+    child.on('error', (err) => {
+        console.error(`[Engine:${session.userId}] Process error: ${err.message}`);
+        engineHandlers.onEngineError?.(session.userId, { message: `Engine process error: ${err.message}` });
     });
 
-    engineProcess.on('close', (code) => {
-        console.log(`[Engine] Process exited with code ${code}`);
-        engineProcess = null;
-        if (!isShuttingDown && !isRestarting) {
-            engineHandlers.onRestart?.();
-            setTimeout(() => startEngine(), 1000);
-            scheduleActiveUserReload(1600);
+    child.on('close', (code) => {
+        console.log(`[Engine:${session.userId}] Process exited with code ${code}`);
+        if (session.process === child) {
+            session.process = null;
+        }
+        if (
+            !session.isShuttingDown &&
+            !session.isRestarting &&
+            sessions.get(session.userId) === session &&
+            session.socketIds.size > 0
+        ) {
+            engineHandlers.onRestart?.(session.userId);
+            setTimeout(() => {
+                if (
+                    session.isShuttingDown ||
+                    sessions.get(session.userId) !== session ||
+                    session.socketIds.size === 0
+                ) {
+                    return;
+                }
+                spawnEngineForSession(session);
+                scheduleUserReload(session, 600);
+            }, 1000);
         }
     });
 
-    // A brand-new engine process has an empty in-RAM filesystem. If someone was
-    // logged in before the backend restarted (the browser tab survived the
-    // restart), put their filesystem back right away so the desktop doesn't
-    // appear to have lost every file the moment the server comes back.
-    if (freshBoot) {
-        scheduleBootRestore();
-    }
+    // Prime initial telemetry for the new engine.
+    setTimeout(() => {
+        if (session.process === child && !session.isShuttingDown) {
+            sendCommand(session.userId, 'STATE');
+        }
+    }, 300);
 }
 
-// ---------------------------------------------------------------------------
-// Virtual filesystem load
-//
-// The engine RAM filesystem is wiped and repopulated from a snapshot. The
-// snapshot source is chosen in priority order:
-//   1. the server-side mirror (backend/data/vfs/<user>.json)
-//   2. a snapshot uploaded by the browser (its IndexedDB safety net)
-//   3. nothing — the engine seeds a brand-new tree with the default folders
-//
-// Restoring never reseeds, and a brand-new tree is only ever created here.
-// ---------------------------------------------------------------------------
+export async function startUserSession(userId, username = '', { pullRemote = true } = {}) {
+    const session = getOrCreateSession(userId, username);
 
-export function loadUser(user, browserSnapshot = null, browserUpdatedAt = null) {
-    const normalized = normalizeUser(user);
-    activeUser = normalized;
-    engineEverLoadedUser = true;
+    if (session.closingPromise) {
+        await session.closingPromise;
+        return startUserSession(userId, username, { pullRemote });
+    }
 
-    const stored = readVfs(normalized);
+    if (session.process && !session.process.killed) {
+        return session;
+    }
+
+    if (session.startPromise) {
+        await session.startPromise;
+        return session;
+    }
+
+    session.startPromise = (async () => {
+        const dataDir = getUserDataDir(session.userId);
+        fs.mkdirSync(dataDir, { recursive: true });
+
+        if (pullRemote && isGridFsReady()) {
+            session.diskKey = buildUserDiskKey(session.userId, 'disk.img');
+            try {
+                const pulled = await pullDiskImage(session.diskKey, session.diskPath);
+                if (pulled.pulled) {
+                    session.lastEtag = pulled.etag || null;
+                    await persistDiskMeta(session.userId, {
+                        objectKey: session.diskKey,
+                        sizeBytes: pulled.size,
+                        etag: session.lastEtag
+                    });
+                    console.log(`[GridFS] Pulled disk image for user ${session.userId} (${pulled.size} bytes).`);
+                } else {
+                    session.lastEtag = null;
+                    console.log(`[GridFS] No remote disk image for user ${session.userId}; engine will initialize fresh disk.`);
+                }
+            } catch (err) {
+                console.error(`[GridFS] Failed to pull disk image for user ${session.userId}: ${err.message}`);
+                engineHandlers.onSyncWarning?.(session.userId, {
+                    code: 'DISK_PULL_FAILED',
+                    message: 'Could not load remote disk image; using local copy.'
+                });
+            }
+        }
+
+        if (session.isShuttingDown) return;
+        spawnEngineForSession(session);
+    })();
+
+    try {
+        await session.startPromise;
+    } finally {
+        session.startPromise = null;
+    }
+
+    return session;
+}
+
+export async function attachSocket(userId, username, socketId) {
+    const session = getOrCreateSession(userId, username);
+    session.socketIds.add(socketId);
+    await startUserSession(userId, username, { pullRemote: true });
+    return session;
+}
+
+export async function detachSocket(userId, socketId) {
+    const safeId = assertValidUserId(userId);
+    const session = sessions.get(safeId);
+    if (!session) return { remainingSockets: 0 };
+
+    session.socketIds.delete(socketId);
+    const remainingSockets = session.socketIds.size;
+
+    if (remainingSockets === 0) {
+        await flushAndCloseSession(safeId);
+    }
+
+    return { remainingSockets };
+}
+
+export async function loadUser(userId, username, browserSnapshot = null, browserUpdatedAt = null) {
+    const safeId = assertValidUserId(userId);
+    const session = await startUserSession(safeId, username, { pullRemote: true });
+    const normalized = normalizeUser(username || session.username);
+    session.username = normalized;
+    session.engineEverLoadedUser = true;
+
+    const stored = await readVfs(safeId);
     let snapshotText = stored?.snapshot || null;
     let source = snapshotText ? 'server' : 'none';
 
-    // Safety net: when the browser's copy is strictly newer than the server
-    // mirror (for example the server data directory was wiped or restored from
-    // an older backup while the tab stayed open), prefer the newer snapshot
-    // instead of silently rolling the user's filesystem backwards.
     const hasBrowser = typeof browserSnapshot === 'string' && browserSnapshot.length > 0;
     if (hasBrowser) {
         const browserTs = Number(browserUpdatedAt) || 0;
@@ -152,79 +308,248 @@ export function loadUser(user, browserSnapshot = null, browserUpdatedAt = null) 
         ? Buffer.from(snapshotText, 'utf-8').toString('base64')
         : '-';
 
-    sendCommand(`FS_LOAD ${normalized} ${payload}`);
-    writeActiveUser(normalized);
-    return { user: normalized, source };
+    sendCommand(safeId, `FS_LOAD ${normalized} ${payload}`);
+    markDiskDirty(safeId);
+    return { user: normalized, userId: safeId, source };
 }
 
-// After an engine respawn the in-RAM filesystem is gone. Give the child process
-// a moment to boot, then put the active user's filesystem back.
-function scheduleActiveUserReload(delayMs) {
-    const user = activeUser;
-    if (!user) return;
+function scheduleUserReload(session, delayMs) {
+    setTimeout(async () => {
+        if (session.isShuttingDown || sessions.get(session.userId) !== session) return;
+        if (!session.engineEverLoadedUser) return;
 
-    setTimeout(() => {
-        // Ignore if the active user changed (or logged out) while we waited.
-        if (activeUser !== user || isShuttingDown) return;
-
-        const stored = readVfs(user);
+        const stored = await readVfs(session.userId);
+        if (session.isShuttingDown || sessions.get(session.userId) !== session) return;
         const payload = stored?.snapshot
             ? Buffer.from(stored.snapshot, 'utf-8').toString('base64')
             : '-';
-        sendCommand(`FS_LOAD ${user} ${payload}`);
+        sendCommand(session.userId, `FS_LOAD ${session.username} ${payload}`);
     }, delayMs);
 }
 
-// Backend-restart path: no JS state survived, but the on-disk mirror remembers
-// who was logged in. Restore that user's filesystem into the fresh engine so
-// an already-open desktop keeps working (and a re-login is instant).
-function scheduleBootRestore() {
-    setTimeout(() => {
-        if (isShuttingDown || activeUser) return;
-        const remembered = readActiveUser();
-        if (!remembered) return;
-
-        const stored = readVfs(remembered);
-        if (!stored?.snapshot) return;
-
-        activeUser = normalizeUser(remembered);
-        engineEverLoadedUser = true;
-        const payload = Buffer.from(stored.snapshot, 'utf-8').toString('base64');
-        console.log(`[VFS] Restored filesystem for '${remembered}' after backend restart.`);
-        sendCommand(`FS_LOAD ${activeUser} ${payload}`);
-    }, 700);
-}
-
-export function sendCommand(cmd) {
-    if (engineProcess && engineProcess.stdin && engineProcess.stdin.writable) {
+export function sendCommand(userId, cmd) {
+    const safeId = assertValidUserId(userId);
+    const session = sessions.get(safeId);
+    if (session?.process && session.process.stdin && session.process.stdin.writable) {
         try {
-            engineProcess.stdin.write(`${cmd}\n`);
+            session.process.stdin.write(`${cmd}\n`);
         } catch (err) {
-            console.error(`[Engine] Stdin write error: ${err.message}`);
+            console.error(`[Engine:${safeId}] Stdin write error: ${err.message}`);
         }
     }
 }
 
-export function triggerRestart() {
-    if (isRestarting || isShuttingDown) return;
-    isRestarting = true;
-    if (engineProcess) {
-        engineProcess.kill();
-        engineProcess = null;
+export function setUserAutoStep(userId, intervalMs = 1000) {
+    const safeId = assertValidUserId(userId);
+    const session = sessions.get(safeId);
+    if (!session) return;
+
+    if (session.autoRunInterval) {
+        clearInterval(session.autoRunInterval);
     }
-    engineHandlers.onRestart?.();
-    setTimeout(() => {
-        isRestarting = false;
-        startEngine();
-    }, 1000);
-    scheduleActiveUserReload(1600);
+
+    const safeInterval = Math.max(100, Number.parseInt(intervalMs, 10) || 1000);
+    session.autoRunInterval = setInterval(() => {
+        if (session.isShuttingDown || sessions.get(safeId) !== session) {
+            clearInterval(session.autoRunInterval);
+            session.autoRunInterval = null;
+            return;
+        }
+        sendCommand(safeId, 'STEP');
+    }, safeInterval);
 }
 
-export function killEngine() {
-    isShuttingDown = true;
-    if (engineProcess && !engineProcess.killed) {
-        sendCommand('EXIT');
-        engineProcess.kill();
-        engineProcess = null;
+export function stopUserAutoStep(userId) {
+    const safeId = assertValidUserId(userId);
+    const session = sessions.get(safeId);
+    if (!session) return;
+
+    if (session.autoRunInterval) {
+        clearInterval(session.autoRunInterval);
+        session.autoRunInterval = null;
     }
+}
+
+export function markDiskDirty(userId) {
+    const safeId = assertValidUserId(userId);
+    const session = sessions.get(safeId);
+    if (!session) return;
+
+    session.dirty = true;
+    if (!isGridFsReady()) return;
+
+    if (session.syncTimer) {
+        clearTimeout(session.syncTimer);
+    }
+    session.syncTimer = setTimeout(() => {
+        session.syncTimer = null;
+        flushUserDisk(safeId).catch((err) => {
+            console.error(`[GridFS] Debounced flush failed for ${safeId}: ${err.message}`);
+        });
+    }, getDiskSyncDebounceMs());
+}
+
+export async function flushUserDisk(userId) {
+    const safeId = assertValidUserId(userId);
+    const session = sessions.get(safeId);
+    if (!session || !isGridFsReady()) return;
+
+    if (session.syncTimer) {
+        clearTimeout(session.syncTimer);
+        session.syncTimer = null;
+    }
+
+    // Serialize uploads per user; if a push is already running, leaving
+    // dirty=true guarantees one trailing push once it finishes.
+    if (session.inFlight) return;
+    if (!session.dirty) return;
+
+    session.inFlight = true;
+    try {
+        while (session.dirty) {
+            session.dirty = false;
+            const diskKey = session.diskKey || buildUserDiskKey(safeId, 'disk.img');
+            session.diskKey = diskKey;
+            const expectedEtag = session.lastEtag || undefined;
+
+            try {
+                const uploaded = await pushDiskImage(diskKey, session.diskPath, { expectedEtag });
+                if (uploaded && !uploaded.skipped) {
+                    const updatedMeta = await persistDiskMeta(
+                        safeId,
+                        {
+                            objectKey: diskKey,
+                            sizeBytes: uploaded.size,
+                            etag: uploaded.etag
+                        },
+                        { expectedEtag }
+                    );
+                    if (!updatedMeta) {
+                        console.warn(`[GridFS] Metadata etag conflict for user ${safeId}; skipping stale etag update.`);
+                        engineHandlers.onSyncWarning?.(safeId, {
+                            code: 'DISK_CONFLICT',
+                            message: 'Your remote disk image was modified elsewhere. Local changes were not overwritten.'
+                        });
+                        break;
+                    }
+                    session.lastEtag = uploaded.etag || null;
+                } else if (uploaded) {
+                    session.lastEtag = uploaded.etag || session.lastEtag;
+                }
+            } catch (err) {
+                const status = err?.statusCode ?? err?.$metadata?.httpStatusCode;
+                if (status === 412 || err?.name === 'PreconditionFailed') {
+                    console.warn(`[GridFS] Conflict (412) syncing disk for user ${safeId}; skipping overwrite.`);
+                    engineHandlers.onSyncWarning?.(safeId, {
+                        code: 'DISK_CONFLICT',
+                        message: 'Your remote disk image was modified elsewhere. Local changes were not overwritten.'
+                    });
+                    break;
+                }
+                // Keep dirty=true on transient failures so the next save/flush retries.
+                session.dirty = true;
+                console.error(`[GridFS] Failed to push disk image for user ${safeId}: ${err.message}`);
+                break;
+            }
+        }
+    } finally {
+        session.inFlight = false;
+    }
+}
+
+function terminateChildProcess(session, timeoutMs = 1500) {
+    const child = session.process;
+    if (!child) return Promise.resolve();
+
+    return new Promise((resolve) => {
+        let settled = false;
+        const done = () => {
+            if (settled) return;
+            settled = true;
+            if (session.process === child) session.process = null;
+            resolve();
+        };
+
+        child.once('close', done);
+        const timer = setTimeout(() => {
+            try { child.kill('SIGKILL'); } catch { /* ignore */ }
+            done();
+        }, timeoutMs);
+        timer.unref?.();
+
+        try {
+            if (child.stdin && child.stdin.writable) {
+                child.stdin.write('EXIT\n');
+            }
+        } catch { /* ignore */ }
+
+        try {
+            if (!child.killed) {
+                child.kill();
+            }
+        } catch { /* ignore */ }
+    });
+}
+
+export async function killUserEngine(userId) {
+    const safeId = assertValidUserId(userId);
+    const session = sessions.get(safeId);
+    if (!session) return;
+
+    session.isShuttingDown = true;
+    stopUserAutoStep(safeId);
+    await terminateChildProcess(session);
+}
+
+export async function flushAndCloseSession(userId) {
+    const safeId = assertValidUserId(userId);
+    const session = sessions.get(safeId);
+    if (!session) return;
+
+    if (session.closingPromise) {
+        return session.closingPromise;
+    }
+
+    session.closingPromise = (async () => {
+        session.isShuttingDown = true;
+        stopUserAutoStep(safeId);
+
+        if (session.syncTimer) {
+            clearTimeout(session.syncTimer);
+            session.syncTimer = null;
+        }
+
+        // Wait for any in-progress startup before terminating and flushing.
+        if (session.startPromise) {
+            try { await session.startPromise; } catch { /* ignore */ }
+        }
+
+        // Stop the C++ engine first so DiskStorage flushes and closes disk.img.
+        await terminateChildProcess(session);
+
+        // Flush any dirty changes to GridFS.
+        await flushUserDisk(safeId);
+
+        // Delete the ephemeral scratch directory so nothing stays on disk.
+        try {
+            await fs.promises.rm(getUserRuntimeDir(safeId), { recursive: true, force: true });
+        } catch (err) {
+            console.warn(`[Session] Failed to remove scratch dir for ${safeId}: ${err.message}`);
+        }
+
+        if (sessions.get(safeId) === session) {
+            sessions.delete(safeId);
+        }
+    })();
+
+    try {
+        await session.closingPromise;
+    } finally {
+        session.closingPromise = null;
+    }
+}
+
+export async function shutdownAllSessions() {
+    const userIds = Array.from(sessions.keys());
+    await Promise.allSettled(userIds.map((id) => flushAndCloseSession(id)));
 }

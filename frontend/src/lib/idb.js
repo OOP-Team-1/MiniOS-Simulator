@@ -1,18 +1,35 @@
 // Minimal promise wrapper around IndexedDB with a localStorage fallback.
 //
-// Two object stores share the same shape ({ id, ... }):
-//   * accounts — one record per local account (password verifier material)
-//   * vfs      — one record per user holding their virtual filesystem snapshot
-//
-// Everything here is best-effort: if IndexedDB is unavailable (private mode,
-// very old browser) we silently fall back to localStorage so the simulator still
-// persists. No external database is ever involved.
+// Records are strictly namespaced by the authenticated user's MongoDB `_id`
+// so switching accounts in the same browser never leaks cached state.
 
 const DB_NAME = 'minios-desktop';
 const DB_VERSION = 1;
 const FALLBACK_PREFIX = 'minios.fallback.';
 
 let dbPromise = null;
+let activeNamespace = '';
+
+export function setStorageNamespace(userId) {
+    activeNamespace = String(userId ?? '').trim();
+}
+
+export function clearStorageNamespace() {
+    activeNamespace = '';
+}
+
+export function getStorageNamespace() {
+    return activeNamespace;
+}
+
+function scopedId(id) {
+    const raw = String(id ?? '').trim();
+    if (!activeNamespace) {
+        return raw;
+    }
+    const prefix = `${activeNamespace}:`;
+    return raw.startsWith(prefix) ? raw : `${prefix}${raw}`;
+}
 
 function indexedDbAvailable() {
     try {
@@ -65,12 +82,13 @@ function tx(storeName, mode, run) {
 }
 
 function fallbackKey(storeName, id) {
-    return `${FALLBACK_PREFIX}${storeName}.${id}`;
+    return `${FALLBACK_PREFIX}${storeName}.${scopedId(id)}`;
 }
 
 function fallbackPut(storeName, value) {
     try {
-        localStorage.setItem(fallbackKey(storeName, value.id), JSON.stringify(value));
+        const record = { ...value, id: scopedId(value.id) };
+        localStorage.setItem(fallbackKey(storeName, value.id), JSON.stringify(record));
     } catch {
         /* storage full or unavailable — ignore */
     }
@@ -88,7 +106,7 @@ function fallbackGet(storeName, id) {
 function fallbackGetAll(storeName) {
     const out = [];
     try {
-        const prefix = `${FALLBACK_PREFIX}${storeName}.`;
+        const prefix = `${FALLBACK_PREFIX}${storeName}.${activeNamespace ? `${activeNamespace}:` : ''}`;
         for (let i = 0; i < localStorage.length; i++) {
             const key = localStorage.key(i);
             if (key && key.startsWith(prefix)) {
@@ -106,25 +124,27 @@ function fallbackGetAll(storeName) {
 }
 
 export async function idbPut(storeName, value) {
+    const namespacedValue = { ...value, id: scopedId(value.id) };
     const db = await openDatabase();
     if (!db) {
         fallbackPut(storeName, value);
         return;
     }
     try {
-        await tx(storeName, 'readwrite', (store) => store.put(value));
+        await tx(storeName, 'readwrite', (store) => store.put(namespacedValue));
     } catch {
         fallbackPut(storeName, value);
     }
 }
 
 export async function idbGet(storeName, id) {
+    const key = scopedId(id);
     const db = await openDatabase();
     if (!db) return fallbackGet(storeName, id);
     try {
         return await new Promise((resolve, reject) => {
             const transaction = db.transaction(storeName, 'readonly');
-            const request = transaction.objectStore(storeName).get(id);
+            const request = transaction.objectStore(storeName).get(key);
             request.onsuccess = () => resolve(request.result);
             request.onerror = () => reject(request.error);
         });
@@ -137,12 +157,15 @@ export async function idbGetAll(storeName) {
     const db = await openDatabase();
     if (!db) return fallbackGetAll(storeName);
     try {
-        return await new Promise((resolve, reject) => {
+        const all = await new Promise((resolve, reject) => {
             const transaction = db.transaction(storeName, 'readonly');
             const request = transaction.objectStore(storeName).getAll();
             request.onsuccess = () => resolve(request.result || []);
             request.onerror = () => reject(request.error);
         });
+        if (!activeNamespace) return all;
+        const prefix = `${activeNamespace}:`;
+        return all.filter((entry) => String(entry?.id ?? '').startsWith(prefix));
     } catch {
         return fallbackGetAll(storeName);
     }

@@ -1,81 +1,116 @@
-// Password derivation for the local-first account store.
-//
-// ── Honest security note ─────────────────────────────────────────────────────
-// This is a client-side simulator: there is no server-side authentication and no
-// trusted authority. Credentials are stored only in this browser, so anyone with
-// access to the browser profile / devtools can read or modify them. We still do
-// the right things locally — a unique random salt per account and a slow,
-// memory-hard-ish PBKDF2-SHA256 derivation (210k iterations) with a
-// constant-time comparison — so a raw password is never stored and identical
-// passwords never share a hash. That raises the bar for casual inspection, but
-// it does NOT make this a secure login. Do not reuse a real password here.
-// ─────────────────────────────────────────────────────────────────────────────
+export const BACKEND_URL = (import.meta.env?.VITE_BACKEND_URL || 'http://localhost:5000').replace(/\/$/, '');
 
-const PBKDF2_ITERATIONS = 210000;
-const PBKDF2_HASH = 'SHA-256';
-const DERIVED_BITS = 256;
+let refreshPromise = null;
+let authFailureHandler = null;
 
-function bytesToBase64(bytes) {
-    let binary = '';
-    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-    return btoa(binary);
+export function setAuthFailureHandler(handler) {
+    authFailureHandler = typeof handler === 'function' ? handler : null;
 }
 
-function base64ToBytes(base64) {
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return bytes;
+function notifyAuthFailure() {
+    authFailureHandler?.();
 }
 
-function subtleCrypto() {
-    if (typeof crypto === 'undefined' || !crypto.subtle) {
-        throw new Error('Web Crypto is unavailable. Open the app over http://localhost or https:// to enable secure password hashing.');
+// Single-flight silent refresh so concurrent 401 TOKEN_EXPIRED responses trigger
+// exactly one POST /api/refresh request.
+export function refreshSession() {
+    if (refreshPromise) return refreshPromise;
+
+    refreshPromise = fetch(`${BACKEND_URL}/api/refresh`, {
+        method: 'POST',
+        credentials: 'include'
+    })
+        .then(async (res) => {
+            if (!res.ok) {
+                return null;
+            }
+            const data = await res.json().catch(() => null);
+            return data?.user ? data : null;
+        })
+        .catch(() => null)
+        .finally(() => {
+            refreshPromise = null;
+        });
+
+    return refreshPromise;
+}
+
+export async function apiFetch(path, options = {}, { retryOnExpired = true } = {}) {
+    const url = path.startsWith('http') ? path : `${BACKEND_URL}${path}`;
+    const headers = { ...(options.headers || {}) };
+    if (options.body && !headers['Content-Type']) {
+        headers['Content-Type'] = 'application/json';
     }
-    return crypto.subtle;
+
+    const res = await fetch(url, {
+        ...options,
+        headers,
+        credentials: 'include'
+    });
+
+    if (res.status === 401 && retryOnExpired) {
+        let code = null;
+        try {
+            const body = await res.clone().json();
+            code = body?.code || null;
+        } catch {
+            // ignore non-JSON body
+        }
+
+        if (code === 'TOKEN_EXPIRED') {
+            const refreshed = await refreshSession();
+            if (refreshed) {
+                return apiFetch(path, options, { retryOnExpired: false });
+            }
+            notifyAuthFailure();
+        }
+    }
+
+    return res;
 }
 
-async function derive(password, salt, iterations) {
-    const subtle = subtleCrypto();
-    const keyMaterial = await subtle.importKey(
-        'raw',
-        new TextEncoder().encode(password),
-        'PBKDF2',
-        false,
-        ['deriveBits']
-    );
-    const bits = await subtle.deriveBits(
-        { name: 'PBKDF2', salt, iterations, hash: PBKDF2_HASH },
-        keyMaterial,
-        DERIVED_BITS
-    );
-    return new Uint8Array(bits);
+async function parseJsonOrThrow(res, fallbackMessage) {
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        throw new Error(data?.error || fallbackMessage);
+    }
+    return data;
 }
 
-function constantTimeEqual(a, b) {
-    if (a.length !== b.length) return false;
-    let diff = 0;
-    for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
-    return diff === 0;
+export async function registerUser({ username, email, password }) {
+    const res = await apiFetch('/api/register', {
+        method: 'POST',
+        body: JSON.stringify({ username, email, password })
+    }, { retryOnExpired: false });
+    return parseJsonOrThrow(res, 'Registration failed.');
 }
 
-// Returns verifier material (never the password itself).
-export async function hashPassword(password, iterations = PBKDF2_ITERATIONS) {
-    const salt = crypto.getRandomValues(new Uint8Array(16));
-    const hash = await derive(password, salt, iterations);
-    return {
-        salt: bytesToBase64(salt),
-        hash: bytesToBase64(hash),
-        iterations,
-        algorithm: `PBKDF2-${PBKDF2_HASH}`,
-        createdAt: new Date().toISOString()
-    };
+export async function loginUser({ identifier, password }) {
+    const res = await apiFetch('/api/login', {
+        method: 'POST',
+        body: JSON.stringify({ identifier, password })
+    }, { retryOnExpired: false });
+    return parseJsonOrThrow(res, 'Invalid credentials.');
 }
 
-export async function verifyPassword(password, record) {
-    if (!record?.salt || !record?.hash) return false;
-    const salt = base64ToBytes(record.salt);
-    const expected = base64ToBytes(record.hash);
-    const actual = await derive(password, salt, record.iterations || PBKDF2_ITERATIONS);
-    return constantTimeEqual(actual, expected);
+export async function logoutUser() {
+    try {
+        await apiFetch('/api/logout', { method: 'POST' }, { retryOnExpired: false });
+    } catch {
+        // Always clear client session even if network fails.
+    }
+}
+
+export async function getCurrentUser() {
+    let res = await apiFetch('/api/me', { method: 'GET' });
+    if (res.status === 401) {
+        // On fresh page reload with a missing/expired access cookie, try refresh once.
+        const refreshed = await refreshSession();
+        if (refreshed) {
+            return refreshed;
+        }
+        return null;
+    }
+    if (!res.ok) return null;
+    return res.json().catch(() => null);
 }

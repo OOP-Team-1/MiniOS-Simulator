@@ -1,22 +1,9 @@
-import { sendCommand } from '../engine/processManager.js';
+import { setUserAutoStep, stopUserAutoStep } from '../engine/processManager.js';
 
-let autoRunInterval = null;
-
-export function startAutoStep(intervalMs = 1000) {
-    if (autoRunInterval) {
-        clearInterval(autoRunInterval);
-    }
-    
-    const safeInterval = Math.max(100, parseInt(intervalMs, 10) || 1000);
-    
-    autoRunInterval = setInterval(() => {
-        sendCommand("STEP");
-    }, safeInterval);
+export function startAutoStep(userId, intervalMs = 1000) {
+    setUserAutoStep(userId, intervalMs);
 }
 
-export function stopAutoStep() {
-    if (autoRunInterval) {
-        clearInterval(autoRunInterval);
-        autoRunInterval = null;
-    }
+export function stopAutoStep(userId) {
+    stopUserAutoStep(userId);
 }
