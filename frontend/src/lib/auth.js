@@ -119,6 +119,28 @@ export async function loginUser({ identifier, password }) {
     return data;
 }
 
+export async function loginWithGoogle(credential) {
+    const res = await apiFetch('/api/auth/google', {
+        method: 'POST',
+        body: JSON.stringify({ credential })
+    }, { retryOnExpired: false });
+    const data = await parseJsonOrThrow(res, 'Google sign-in failed.');
+    if (data?.accessToken) {
+        setAccessToken(data.accessToken);
+    }
+    return data;
+}
+
+export async function completeGoogleProfile({ profileToken, username, password }) {
+    const res = await apiFetch('/api/auth/google/complete', {
+        method: 'POST',
+        body: JSON.stringify({ profileToken, username, password })
+    }, { retryOnExpired: false });
+    const data = await parseJsonOrThrow(res, 'Could not complete account setup.');
+    setAccessToken(data.accessToken);
+    return data;
+}
+
 export async function logoutUser() {
     try {
         await apiFetch('/api/logout', { method: 'POST' }, { retryOnExpired: false });

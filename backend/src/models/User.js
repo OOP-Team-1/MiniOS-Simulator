@@ -46,8 +46,25 @@ const userSchema = new mongoose.Schema(
         },
         password: {
             type: String,
-            required: true,
+            required: function requiredPassword() {
+                return !this.googleId;
+            },
             select: false
+        },
+        googleId: {
+            type: String,
+            default: null,
+            sparse: true,
+            unique: true
+        },
+        authProvider: {
+            type: String,
+            enum: ['local', 'google', 'hybrid'],
+            default: 'local'
+        },
+        avatar: {
+            type: String,
+            default: null
         },
         refreshTokens: {
             type: [refreshTokenSchema],
@@ -92,12 +109,13 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.pre('save', async function () {
-    if (!this.isModified('password')) return;
+    if (!this.isModified('password') || !this.password) return;
     const salt = await bcrypt.genSalt(12);
     this.password = await bcrypt.hash(this.password, salt);
 });
 
 userSchema.methods.comparePassword = async function (candidatePassword) {
+    if (!this.password) return false;
     return bcrypt.compare(String(candidatePassword), this.password);
 };
 
